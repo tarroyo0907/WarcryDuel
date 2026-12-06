@@ -320,6 +320,27 @@ public class Multiplayer_GameManager : NetworkBehaviour
         figurine.moveCooldowns[figurineMove] = moveCooldownValue;
     }
 
+    // Sets a single move's cooldown to its max value (e.g. right after an External Move resolves)
+    // and syncs that value to clients, mirroring UpdateMoveCooldowns/UpdateMoveCooldownsClientRpc above.
+    public void SetMoveCooldownToMax(Figurine figurine, FigurineMove move)
+    {
+        if (!IsServer) { return; }
+
+        figurine.moveCooldowns[move] = move.moveCooldown;
+        SetMoveCooldownClientRpc(figurine.gameObject, move.moveName, move.moveCooldown);
+    }
+
+    [ClientRpc]
+    private void SetMoveCooldownClientRpc(NetworkObjectReference networkObject, string moveName, int moveCooldownValue)
+    {
+        networkObject.TryGet(out NetworkObject figurineNetworkObject);
+        Figurine figurine = figurineNetworkObject.gameObject.GetComponent<Figurine>();
+
+        FigurineMove figurineMove = Resources.Load<FigurineMove>($"Moves/{moveName}");
+
+        figurine.moveCooldowns[figurineMove] = moveCooldownValue;
+    }
+
     #endregion
 
     #region CombatSystem
@@ -327,6 +348,11 @@ public class Multiplayer_GameManager : NetworkBehaviour
     {
         // Sets the combat state to the state that matches the player's ID
         FigureCombatState = (FigureCombatEnum)player.OwnerClientId;
+
+        // Leaves a stand-in behind on the board before the real figures
+        // teleport away to fight, on this process and every client's.
+        SpawnBattleStandIns(player.playerBattleFigure, player.enemyBattleFigure);
+        SpawnBattleStandInsClientRpc(player.playerBattleFigure.gameObject, player.enemyBattleFigure.gameObject);
 
         // Moves Figures to their Battle Locations depending on their client ID
         if (player.OwnerClientId == 1)
@@ -399,6 +425,11 @@ public class Multiplayer_GameManager : NetworkBehaviour
         // Waits a bit before ending the combat
         yield return new WaitForSeconds(2.5f);
 
+        // Removes the board stand-ins now that the real figures are coming back
+        DespawnBattleStandIn(player1.playerBattleFigure);
+        DespawnBattleStandIn(player1.enemyBattleFigure);
+        DespawnBattleStandInsClientRpc(player1.playerBattleFigure.gameObject, player1.enemyBattleFigure.gameObject);
+
         // Moves Combat Figurines back to their original positions
         player1.playerBattleFigure.transform.position = player1.playerBattleFigure.CurrentSpacePos.transform.position;
         player1.playerBattleFigure.ReturnToOriginalAlignment();
@@ -432,6 +463,166 @@ public class Multiplayer_GameManager : NetworkBehaviour
         // Invokes the End Combat Event
         EndCombatEvent?.Invoke();
     }
+
+    #region Battle Stand-Ins
+    // While a figure is away fighting at BattleObjectLoc1/2, this leaves a
+    // cosmetic double behind on its board tile so the board doesn't look
+    // empty to a spectator. Purely local to each process (not networked) and
+    // never interactable: its NetworkObject/NetworkBehaviour components are
+    // disabled before Start() can run on them, so it never subscribes to any
+    // combat events or responds to raycasts.
+    private const string BattleStandInSuffix = " (Stand-In)";
+
+    private void SpawnBattleStandIns(Figurine figure1, Figurine figure2)
+    {
+        Transform indicator1 = SpawnBattleStandIn(figure1);
+        Transform indicator2 = SpawnBattleStandIn(figure2);
+
+        if (indicator1 != null && indicator2 != null)
+        {
+            SpawnBattleLink(indicator1, indicator2);
+        }
+    }
+
+    // Returns the spawned stand-in's battle indicator transform (for
+    // SpawnBattleLink to connect), or null if nothing was spawned.
+    private Transform SpawnBattleStandIn(Figurine originalFigurine)
+    {
+        if (originalFigurine == null || originalFigurine.CurrentSpacePos == null) { return null; }
+
+        GameObject standIn = Instantiate(
+            originalFigurine.gameObject,
+            originalFigurine.CurrentSpacePos.transform.position,
+            originalFigurine.transform.rotation);
+        standIn.name = originalFigurine.name + BattleStandInSuffix;
+        standIn.tag = "Untagged";
+
+        // Disabling before destroying prevents Start() from ever firing on
+        // these, even though the Destroy() itself is deferred to frame end.
+        foreach (NetworkBehaviour networkBehaviour in standIn.GetComponentsInChildren<NetworkBehaviour>(true))
+        {
+            networkBehaviour.enabled = false;
+            Destroy(networkBehaviour);
+        }
+
+        NetworkObject standInNetworkObject = standIn.GetComponent<NetworkObject>();
+        if (standInNetworkObject != null) { Destroy(standInNetworkObject); }
+
+        BoxCollider standInCollider = standIn.GetComponent<BoxCollider>();
+        // Read before disabling - Collider.bounds still reflects the shape
+        // correctly either way, but there's no reason to rely on that.
+        float figureTopY = standInCollider != null ? standInCollider.bounds.max.y : standIn.transform.position.y + 1.6f;
+        if (standInCollider != null) { standInCollider.enabled = false; }
+
+        Transform standInUI = standIn.transform.Find("Figurine UI");
+        if (standInUI != null) { standInUI.gameObject.SetActive(false); }
+
+        GameObject indicatorPrefab = Resources.Load<GameObject>("VFX/BattleIndicator");
+        if (indicatorPrefab == null)
+        {
+            Debug.LogWarning("[Multiplayer_GameManager] Resources/VFX/BattleIndicator prefab not found - run Tools > Combat > Rebuild Battle Indicator.");
+            return null;
+        }
+
+        // Figurine roots carry their own (often small) baked-in scale, so
+        // parenting with local-space semantics would shrink the prefab's
+        // authored size/offset along with it. Instantiate unparented,
+        // place it in world space off the stand-in's actual collider
+        // height, then reparent with worldPositionStays so its world
+        // scale/position are preserved regardless of the figure's scale.
+        GameObject indicator = Instantiate(indicatorPrefab);
+        indicator.transform.position = new Vector3(standIn.transform.position.x, figureTopY + 0.2f, standIn.transform.position.z);
+        indicator.transform.SetParent(standIn.transform, true);
+        return indicator.transform;
+    }
+
+    private static Material battleLinkMaterial;
+
+    private void SpawnBattleLink(Transform pointA, Transform pointB)
+    {
+        GameObject linkObject = new GameObject("BattleLink");
+        linkObject.transform.SetParent(pointA, false);
+
+        LineRenderer lineRenderer = linkObject.AddComponent<LineRenderer>();
+        lineRenderer.sharedMaterial = GetBattleLinkMaterial();
+        lineRenderer.widthMultiplier = 0.06f;
+        lineRenderer.numCapVertices = 2;
+
+        BattleLink battleLink = linkObject.AddComponent<BattleLink>();
+        battleLink.PointA = pointA;
+        battleLink.PointB = pointB;
+        battleLink.RadiusA = GetIndicatorRadius(pointA);
+        battleLink.RadiusB = GetIndicatorRadius(pointB);
+    }
+
+    // Unity's default Quad primitive is a 1x1 square, so half its world-space
+    // scale is an exact radius - more reliable than reading back a rotated
+    // AABB from Renderer.bounds, since the icon is billboarded and rotating.
+    private static float GetIndicatorRadius(Transform indicator)
+    {
+        Transform backdrop = indicator.Find("Backdrop");
+        return backdrop != null ? backdrop.lossyScale.x * 0.5f : 0f;
+    }
+
+    private static Material GetBattleLinkMaterial()
+    {
+        if (battleLinkMaterial != null) { return battleLinkMaterial; }
+
+        Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+        if (shader == null) { shader = Shader.Find("Sprites/Default"); }
+
+        Material mat = new Material(shader) { name = "BattleLinkMat" };
+        Color energyColor = new Color(0.9f, 0.08f, 0.08f, 1f);
+        if (mat.HasProperty("_BaseColor")) { mat.SetColor("_BaseColor", energyColor); }
+        else if (mat.HasProperty("_Color")) { mat.SetColor("_Color", energyColor); }
+
+        // Opaque, not additive/transparent: additive blending always lets the
+        // board show through regardless of color intensity, which reads as
+        // "transparent" no matter how bright it gets. A true opaque surface
+        // is the only way to make it fully solid.
+        if (mat.HasProperty("_Surface")) { mat.SetFloat("_Surface", 0f); }
+        mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        mat.SetOverrideTag("RenderType", "Opaque");
+        if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 1f);
+        if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+        mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry;
+
+        battleLinkMaterial = mat;
+        return mat;
+    }
+
+    private void DespawnBattleStandIn(Figurine originalFigurine)
+    {
+        if (originalFigurine == null) { return; }
+
+        GameObject standIn = GameObject.Find(originalFigurine.name + BattleStandInSuffix);
+        if (standIn != null) { Destroy(standIn); }
+    }
+
+    [ClientRpc]
+    private void SpawnBattleStandInsClientRpc(NetworkObjectReference figure1Reference, NetworkObjectReference figure2Reference)
+    {
+        figure1Reference.TryGet(out NetworkObject figure1NetworkObject);
+        figure2Reference.TryGet(out NetworkObject figure2NetworkObject);
+        SpawnBattleStandIns(
+            figure1NetworkObject != null ? figure1NetworkObject.GetComponent<Figurine>() : null,
+            figure2NetworkObject != null ? figure2NetworkObject.GetComponent<Figurine>() : null);
+    }
+
+    [ClientRpc]
+    private void DespawnBattleStandInsClientRpc(NetworkObjectReference figure1Reference, NetworkObjectReference figure2Reference)
+    {
+        if (figure1Reference.TryGet(out NetworkObject figure1NetworkObject))
+        {
+            DespawnBattleStandIn(figure1NetworkObject.GetComponent<Figurine>());
+        }
+
+        if (figure2Reference.TryGet(out NetworkObject figure2NetworkObject))
+        {
+            DespawnBattleStandIn(figure2NetworkObject.GetComponent<Figurine>());
+        }
+    }
+    #endregion
 
     #region Move Effects
     IEnumerator InitiatingMoveEffects(Multiplayer_Player attacker, Multiplayer_Player defender)
@@ -534,11 +725,18 @@ public class Multiplayer_GameManager : NetworkBehaviour
         {
             foreach (GameObject figure in Figurines)
             {
-                if (figure.name != moveEffectUser.playerBattleFigure.gameObject.name)
+                Figurine figureComponent = figure.GetComponent<Figurine>();
+
+                // Never the move effect user's own figure (it's never in its
+                // own AccessibleTiles anyway), the figure already taking the
+                // main attack (to avoid double-hitting it), or anyone on the
+                // user's own team - allies included.
+                if (figure.name != moveEffectUser.playerBattleFigure.gameObject.name &&
+                    figureComponent.Team != moveEffectUser.playerBattleFigure.Team)
                 {
-                    if (figure.GetComponent<Figurine>().CurrentSpacePos.name == possibleTargetTile.name)
+                    if (figureComponent.CurrentSpacePos.name == possibleTargetTile.name)
                     {
-                        if (figure.GetComponent<Figurine>().isDefeated == false)
+                        if (figureComponent.isDefeated == false)
                         {
                             // Adds figure as a possible target
                             adjacentFigurines.Add(figure);

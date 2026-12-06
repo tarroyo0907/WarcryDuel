@@ -25,8 +25,6 @@ public class MoveManager : NetworkBehaviour
 
     #region Gameplay Fields
     [SerializeField] private Multiplayer_Player localPlayer;
-    [SerializeField] private bool waitingForCompletedExternalMove = false;
-    [SerializeField] private bool cancelledExternalMove = false;
     private const float MoveDelay = 0.1f;
     #endregion
 
@@ -38,7 +36,6 @@ public class MoveManager : NetworkBehaviour
         localPlayer = this.GetComponent<Multiplayer_Player>();
 
         Debug.Log("MOVE MANAGER : " + IsOwner);
-        Multiplayer_Player.OnCompletedExternalMove += CompletedExternalMove;
 
         if (!IsOwner) { return; }
         PlayerUI.OnPressExternalMoveButton += UseExternalMove;
@@ -306,35 +303,12 @@ public class MoveManager : NetworkBehaviour
     [ServerRpc]
     private void UseExternalMoveServerRpc(string selectedExternalMove, ServerRpcParams serverRpcParams = default)
     {
-        StartCoroutine(ExternalMoveCoroutine(selectedExternalMove));
-    }
-
-    IEnumerator ExternalMoveCoroutine(string selectedExternalMove)
-    {
-        waitingForCompletedExternalMove = true;
-        cancelledExternalMove = false;
         localPlayer.activeExternalMove = selectedExternalMove;
 
         if (!localPlayer.CheckAutomaticExternalMoves(selectedExternalMove))
         {
             UseExternalMoveClientRpc(selectedExternalMove, localPlayer.SelectedFigurine.name);
-
-            yield return new WaitUntil(() => waitingForCompletedExternalMove == false || cancelledExternalMove == true);
-
-            if (cancelledExternalMove == true)
-            {
-                localPlayer.activeExternalMove = "";
-                CancelledExternalMoveClientRpc();
-                yield break;
-            }
-
-            FigurineMove move = Resources.Load<FigurineMove>($"Moves/{selectedExternalMove}");
-            localPlayer.SelectedFigurine.moveCooldowns[move] = move.moveCooldown;
-            Debug.Log($"External Move : {move.name} has been set to {move.moveCooldown}");
-            FinishedExternalMoveClientRpc(selectedExternalMove, localPlayer.SelectedFigurine.name);
-            Multiplayer_GameManager.Instance.ChangeTurn();
         }
-        
     }
 
     [ClientRpc]
@@ -342,28 +316,6 @@ public class MoveManager : NetworkBehaviour
     {
         localPlayer.activeExternalMove = selectedExternalMove;
         OnUseExternalMove?.Invoke(selectedExternalMove);
-    }
-
-    [ClientRpc]
-    private void FinishedExternalMoveClientRpc(string selectedExternalMove, string figurineName)
-    {
-        Figurine figurine = GameObject.Find(figurineName).GetComponent<Figurine>();
-        FigurineMove move = Resources.Load<FigurineMove>($"Moves/{selectedExternalMove}");
-        figurine.moveCooldowns[move] = move.moveCooldown;
-        Debug.Log($"External Move : {move.name} has been set to {move.moveCooldown}");
-    }
-
-    [ClientRpc]
-    private void CancelledExternalMoveClientRpc()
-    {
-        localPlayer.activeExternalMove = "";
-    }
-
-    private void CompletedExternalMove(Multiplayer_Player player)
-    {
-        Debug.Log("Completed External Move in Move Manager!");
-        waitingForCompletedExternalMove = true;
-        localPlayer.activeExternalMove = "";
     }
 
     #endregion

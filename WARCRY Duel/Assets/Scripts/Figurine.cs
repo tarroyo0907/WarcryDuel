@@ -131,6 +131,27 @@ public class Figurine : NetworkBehaviour
     {
 
     }
+
+    // Every one of these is subscribed in Start(); a destroyed figurine that
+    // never unsubscribes stays in these static events' invocation lists
+    // forever. If invoking it then throws - e.g. InflictStatusEffect calling
+    // an RPC on a figurine whose NetworkObject has already been despawned -
+    // every subscriber registered after it in that list silently stops being
+    // invoked too, from that point on for the rest of the game, not just
+    // this one firing. This is what broke Decay ticking for the Fortification
+    // rock wall on its second cast: the destroyed first rock's still-subscribed
+    // InflictStatusEffect threw when invoked, blocking everyone subscribed
+    // after it. Unsubscribing something that was never subscribed on this
+    // process (e.g. a battle stand-in, whose Figurine component is disabled
+    // before Start() can run) is a safe no-op.
+    private void OnDestroy()
+    {
+        Multiplayer_Player.OnBattleStart -= DisableFigurineHealthBar;
+        Multiplayer_GameManager.EndCombatEvent -= EnableFigurineHealthBar;
+        Multiplayer_GameManager.OnChangeTurn -= InflictStatusEffect;
+        Multiplayer_GameManager.OnChangeTurn -= ClearPossibleTargets;
+        PlayerUI.OnEndTurn -= ClearPossibleTargets;
+    }
     #endregion
 
     #region Inflict Status Effect

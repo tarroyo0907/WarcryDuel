@@ -41,6 +41,7 @@ public class Multiplayer_Player : NetworkBehaviour
     public static event PlayerHandler OnCancelledExternalMove;
     public static event PlayerHandler OnPartyLoaded;
     public static event AnnouncementHandler ExternalMoveAnnouncement;
+    public static event FigurineHandler OnHealEffectTriggered;
     #endregion
 
     #region Data Fields
@@ -606,6 +607,9 @@ public class Multiplayer_Player : NetworkBehaviour
             if (hitObject != null && hitObject.tag == "Figurine") { externalMoveAnnouncement += $" on {hitObject.GetComponent<Figurine>().figurineName}"; }
             ;
             externalMoveAnnouncement += "!";
+
+            FigurineMove usedMove = Resources.Load<FigurineMove>($"Moves/{activeExternalMove}");
+            Multiplayer_GameManager.Instance.SetMoveCooldownToMax(selectedFigurine, usedMove);
         }
         OnCompletedExternalMove?.Invoke(this);
         CompleteExternalMoveClientRpc(externalMoveAnnouncement);
@@ -649,7 +653,20 @@ public class Multiplayer_Player : NetworkBehaviour
                 GameObject oldRockWall = GameObject.Find(selectedFigurine.Team + " - " + "Rock_Spawnable(Clone)");
                 if (oldRockWall != null)
                 {
-                    Destroy(oldRockWall);
+                    // Despawn, not Destroy: a plain Destroy() only removes the
+                    // server's own copy and never tells clients to remove
+                    // theirs, leaving an orphaned rock on every client that's
+                    // still subscribed to OnChangeTurn for decay ticking but
+                    // whose server-side counterpart no longer exists.
+                    NetworkObject oldRockNetworkObject = oldRockWall.GetComponent<NetworkObject>();
+                    if (oldRockNetworkObject != null && oldRockNetworkObject.IsSpawned)
+                    {
+                        oldRockNetworkObject.Despawn();
+                    }
+                    else
+                    {
+                        Destroy(oldRockWall);
+                    }
                 }
 
                 // Spawns in the Boulder Wall
@@ -657,10 +674,19 @@ public class Multiplayer_Player : NetworkBehaviour
 
                 GameObject prefabInstance = Instantiate(rockWallPrefab, spawnLoc, selectedFigurine.transform.rotation);
                 Figurine wallFigurine = prefabInstance.GetComponent<Figurine>();
+                // Captured before Spawn()/rename: NetworkObjectReference needs
+                // Netcode's own spawn-registration bookkeeping to have settled
+                // on the client before TryGet() can resolve it, which isn't
+                // guaranteed in the same tick as the Spawn() call itself - it
+                // silently failed on some clients, leaving their rock
+                // permanently unrenamed and breaking later clicks on it. A
+                // plain Instantiate()'d name only needs the GameObject to
+                // exist, which is guaranteed the moment any RPC on it can run.
                 string originalName = wallFigurine.name;
                 wallFigurine.CurrentSpacePos = possibleSpawnLoc.gameObject;
                 wallFigurine.Team = selectedFigurine.Team;
-                prefabInstance.GetComponent<NetworkObject>().Spawn();
+                NetworkObject wallNetworkObject = prefabInstance.GetComponent<NetworkObject>();
+                wallNetworkObject.Spawn();
                 wallFigurine.name = wallFigurine.Team + " - " + wallFigurine.name;
                 wallFigurine.debuffs.Add(FigurineEffect.StatusEffects.Decay, 3);
                 wallFigurine.CheckForSurroundKill();
@@ -829,6 +855,10 @@ public class Multiplayer_Player : NetworkBehaviour
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
         clickedFigurine.buffs[statusEffect] = clickedFigurine.buffs.GetValueOrDefault(statusEffect) + stacks;
         clickedFigurine.TakeEffect();
+
+        // Currently only used by Rejuvinate; if this RPC gets reused by a
+        // non-heal move later, move this to a dedicated RPC instead.
+        OnHealEffectTriggered?.Invoke(clickedFigurine);
     }
 
     [ClientRpc]
@@ -845,6 +875,10 @@ public class Multiplayer_Player : NetworkBehaviour
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
         clickedFigurine.debuffs.Remove(statusEffect);
         clickedFigurine.TakeEffect();
+
+        // Currently only used by Cleansing Rose; if this RPC gets reused by a
+        // non-heal move later, move this to a dedicated RPC instead.
+        OnHealEffectTriggered?.Invoke(clickedFigurine);
     }
 
     [ClientRpc]
@@ -860,11 +894,22 @@ public class Multiplayer_Player : NetworkBehaviour
     [ClientRpc]
     private void FortificationClientRpc(string originalRockName, string newRockName)
     {
-        Debug.Log("Original Rock Name Fortification Client Rpc : " + originalRockName);
+        // Name-based, not NetworkObjectReference: this runs in the same tick
+        // as the Spawn() call, and TryGet() depends on Netcode's own
+        // spawn-registration bookkeeping having settled on the client by
+        // then, which isn't guaranteed. A plain GameObject.Find only needs
+        // the GameObject to exist, which Instantiate() already guarantees
+        // before any RPC on it can run. Safe now that the old rock is
+        // properly Despawn()'d in Fortification() rather than Destroy()'d,
+        // so there's never more than one unrenamed rock to collide with.
         GameObject rockWallGO = GameObject.Find(originalRockName);
+        if (rockWallGO == null) { return; }
+
         rockWallGO.name = newRockName;
-        Figurine wallFigurine = rockWallGO.GetComponent<Figurine>(); 
-        wallFigurine.debuffs.Add(FigurineEffect.StatusEffects.Decay, 3);
+        Figurine wallFigurine = rockWallGO.GetComponent<Figurine>();
+        // GetValueOrDefault + assignment instead of Add: tolerates being
+        // called twice on the same figurine without throwing.
+        wallFigurine.debuffs[FigurineEffect.StatusEffects.Decay] = wallFigurine.debuffs.GetValueOrDefault(FigurineEffect.StatusEffects.Decay) + 3;
     }
 
     [ClientRpc]
@@ -873,13 +918,14 @@ public class Multiplayer_Player : NetworkBehaviour
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
         Figurine externalMoveSelectedFigurine = GameObject.Find(selectedFigureName).GetComponent<Figurine>();
         int lifestealValue = externalMoveSelectedFigurine.buffs[FigurineEffect.StatusEffects.Lifesteal];
-        clickedFigurine.currentHealth += lifestealValue * selectedFigurine.attackStat;
+        clickedFigurine.currentHealth += lifestealValue * externalMoveSelectedFigurine.attackStat;
         if (clickedFigurine.currentHealth > clickedFigurine.totalHealth)
         {
             clickedFigurine.currentHealth = clickedFigurine.totalHealth;
         }
         clickedFigurine.TakeEffect();
         externalMoveSelectedFigurine.buffs.Remove(FigurineEffect.StatusEffects.Lifesteal);
+        OnHealEffectTriggered?.Invoke(clickedFigurine);
     }
 
     [ClientRpc]

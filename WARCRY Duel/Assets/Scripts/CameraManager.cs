@@ -16,6 +16,7 @@ public class CameraManager : MonoBehaviour
     public GameObject player2BattleCamera = null;
     public GameObject player1GoalPerspective = null;
     public GameObject player2GoalPerspective = null;
+    public GameObject directorCamera = null;
 
     private void Awake()
     {
@@ -25,10 +26,17 @@ public class CameraManager : MonoBehaviour
         player2BattleCamera = GameObject.Find("Player 2 Battle Camera");
         player1GoalPerspective = GameObject.Find("Player 1 Goal Perspective");
         player2GoalPerspective = GameObject.Find("Player 2 Goal Perspective");
+        directorCamera = GameObject.Find("Director Camera");
 
         Multiplayer_Player.PrepareGame += EnableMainCamera;
         Multiplayer_Player.OnBattleStart += EnableBattleCamera;
         Multiplayer_GameManager.EndCombatEvent += EnableMainCamera;
+
+        // PrepareGame is owner-gated (Multiplayer_Player.GamePreparation
+        // returns early when !IsOwner), so it never fires on the dedicated
+        // server - without this, the server's camera was never set until
+        // the first EndCombatEvent. OnGameStart runs server-side unconditionally.
+        Multiplayer_GameManager.OnGameStart += EnableMainCamera;
     }
     // Start is called before the first frame update
     void Start()
@@ -74,9 +82,35 @@ public class CameraManager : MonoBehaviour
                 }
                 break;
 
+            // The dedicated server has no entry in ConnectedClients for
+            // itself, so LocalClientId never resolves to 1 or 2 here. That
+            // makes this the server-only branch, not a fallback for
+            // unexpected client ids.
             default:
+                EnableDirectorCamera();
                 break;
         }
+    }
+
+    private void EnableDirectorCamera()
+    {
+        if (directorCamera == null) { return; }
+
+        DisableCamera(player1Camera);
+        DisableCamera(player2Camera);
+        DisableCamera(player1BattleCamera);
+        DisableCamera(player2BattleCamera);
+
+        directorCamera.GetComponent<Camera>().enabled = true;
+        directorCamera.GetComponent<AudioListener>().enabled = true;
+    }
+
+    private static void DisableCamera(GameObject cameraObject)
+    {
+        if (cameraObject == null) { return; }
+
+        cameraObject.GetComponent<Camera>().enabled = false;
+        cameraObject.GetComponent<AudioListener>().enabled = false;
     }
 
     public void EnableMainCamera(Multiplayer_Player player)
