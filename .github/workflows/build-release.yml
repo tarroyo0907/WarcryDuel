@@ -6,6 +6,11 @@ name: Build and Release (PC + Android)
 # Actions tab) - nothing runs on ordinary pushes to main. This keeps
 # releases in your control, since you deploy the dedicated server to
 # Edgegap by hand and want client releases to line up with that.
+#
+# Needs repo secrets UNITY_EMAIL, UNITY_PASSWORD (Unity Personal seat
+# activation via game-ci/unity-builder@v6's UNITY_LICENSING_METHOD=personal -
+# the old .ulf-file/UNITY_LICENSE approach no longer works for Personal
+# licenses) plus the 4 ANDROID_* signing secrets.
 on:
   push:
     tags:
@@ -37,9 +42,11 @@ jobs:
             Library-StandaloneWindows64-
 
       - name: Build Windows (StandaloneWindows64)
-        uses: game-ci/unity-builder@v4
+        uses: game-ci/unity-builder@v6
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_LICENSING_METHOD: personal
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
           projectPath: ${{ env.UNITY_PROJECT_PATH }}
           targetPlatform: StandaloneWindows64
@@ -69,9 +76,11 @@ jobs:
             Library-Android-
 
       - name: Build Android
-        uses: game-ci/unity-builder@v4
+        uses: game-ci/unity-builder@v6
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_LICENSING_METHOD: personal
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
           projectPath: ${{ env.UNITY_PROJECT_PATH }}
           targetPlatform: Android
