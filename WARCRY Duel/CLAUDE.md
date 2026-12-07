@@ -23,6 +23,67 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
   nothing to synchronize. Before adding `NetworkVariable`s, RPCs, or `NetworkBehaviour`
   to something new, check whether other clients actually need to know about it at all.
 
+### Server hosting & matchmaking (Edgegap + Unity Matchmaker + Cloud Code)
+
+- The dedicated server is **not hand-started** per match — it's a Linux server
+  build deployed to **Edgegap** (currently the free tier), spun up on demand
+  per match. Clients never dial an Edgegap address directly; they go through
+  **Unity Matchmaker**, with **Unity Cloud Code** as the middleman that talks
+  to Edgegap on Matchmaker's behalf.
+- Flow: each client calls `MatchmakerService.Instance.CreateTicketAsync(...)`
+  (`MainMenuManager.FindMatch()`, queue `"ranked-queue"`) and polls it via
+  `PollMatchmakerTicket()` → `MatchmakerService.Instance.GetTicketAsync(...)`.
+  Matchmaker pairs tickets and hands them to Cloud Code, which bundles the
+  matched tickets and calls Edgegap to allocate/start a server instance for
+  that match. Edgegap returns an IP:port, which Cloud Code relays back through
+  Matchmaker as an `IpPortAssignment` on each client's ticket.
+- Once `PollMatchmakerTicket()` sees the ticket's value is an
+  `IpPortAssignment`, it calls `UnityTransport.SetConnectionData(ip, port)` and
+  `NetworkManager.StartClient()` — this is the **only** place a client learns
+  the server's address; there is no other discovery path.
+- The Cloud Code module that actually talks to Edgegap is **not in this Unity
+  project** — `Assets/EdgegapBridge.ccmr` is just a pointer
+  (`modulePath: ..\EdgegapBridge\EdgegapBridge.sln`) to an external solution.
+  Don't go looking for the matchmaking-to-Edgegap glue code inside
+  `Assets/Scripts`; it lives in that separate Cloud Code project.
+- On the dedicated-server build (`DEDICATED_SERVER` preprocessor symbol),
+  `MainMenuManager.Awake()` skips anonymous sign-in and instead reads the port
+  Edgegap assigned from the `ARBITRIUM_PORT_GAMEPORT_INTERNAL` environment
+  variable, binds `UnityTransport` to `0.0.0.0` on that port, and calls
+  `StartServer()` unconditionally — this is what turns the Edgegap container
+  into an NGO dedicated server rather than a normal client build.
+- `MainMenuManager`'s `DEDICATED_SERVER`-gated backfill fields
+  (`backfillTicketId`, `acceptBackfillTicketsTimer`, `autoAllocateTimer`,
+  `alreadyAutoAllocated`) are declared but have no logic consuming them yet —
+  treat backfill (adding a player to an in-progress match via Matchmaker) as
+  **not implemented**, not just dormant.
+- `PayloadAllocation` (bottom of `MainMenuManager.cs`) mirrors the JSON payload
+  shape the Cloud Code/Edgegap allocation uses (`MatchProperties`,
+  `GeneratorName`, `QueueName`, `PoolName`, `EnvironmentId`,
+  `BackfillTicketId`, `MatchId`, `PoolId`) but nothing in this file currently
+  (de)serializes into it — it documents the Cloud Code contract more than it
+  is used by this code.
+- `FindLocalMatch()` / `StartLocalServer()` (gated by the `localTesting`
+  inspector flag) bypass all of this — direct `StartClient()`/`StartServer()`
+  with no ticket, no Matchmaker, no Edgegap — for local testing without
+  burning free-tier allocations.
+- **The Edgegap app's port *name* is a hardcoded string contract, not just a
+  number.** `EdgegapAllocator.Poll()` looks up the ready deployment's port by
+  name — `deploymentStatus.Ports.TryGetValue("gameport", ...)` — and
+  `MainMenuManager.Awake()` reads the port to bind from the environment
+  variable `ARBITRIUM_PORT_GAMEPORT_INTERNAL`, which Edgegap derives as
+  `ARBITRIUM_PORT_<NAME>_INTERNAL` from that same port's **Name** field in the
+  Edgegap dashboard (Ports panel), not from the port number. Both sides only
+  work if that dashboard field is literally `gameport`. If it's left as the
+  default (whatever the listen-port number is, e.g. `7777`), `Poll()` can
+  never find the port and always returns `PollStatus.Error`, and
+  `MainMenuManager.Awake()`'s env var read comes back null — symptoms:
+  Matchmaker sees tickets, Edgegap shows the deployment as created and
+  running, but clients never get an `IpPortAssignment` and never connect.
+  This exact mismatch (port named `7777` instead of `gameport`) is what broke
+  matchmaking in practice — check this dashboard field first if "server
+  creates fine but clients never connect" recurs.
+
 ### Authority / ownership rules
 
 - Only the **server** may mutate authoritative game state (figurine stats, board
@@ -146,6 +207,63 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
   figure. Any new "defeat should flush immediately" case needs its own
   narrowly-scoped event like `OnDefeatedByStatusEffect`, not a blanket hook
   on `DefeatedEvent`.
+
+## Figurine data layer
+
+- `FigurineData.cs` is a `[CreateAssetMenu]` ScriptableObject (`figurineName`,
+  `currentHealth`, `totalHealth`, `movementPoints`, `move1-3`) that **nothing in
+  `Assets/Scripts` reads or writes**. It is dead. The actual runtime fields with
+  the same names live directly on the `Figurine` `NetworkBehaviour` itself, set
+  per prefab instance in the scene (see the memory on setting these as scene
+  prefab overrides). Don't try to make figurines "data-driven" by wiring up
+  `FigurineData` — the real per-figurine data source is the `Figurine` component
+  instance, not this orphaned asset type.
+- Moves and abilities are dispatched by **string name**, not by reference or
+  enum. `MoveManager.UseMoveCoroutine` does
+  `StartCoroutine(move.moveName.Replace(" ", ""), parameters)` — it calls a
+  private `IEnumerator` method on `MoveManager` whose method name must exactly
+  match the `FigurineMove.moveName` field with spaces stripped (e.g.
+  `"Shuriken Throw"` → `ShurikenThrow()`). `Figurine.TakeEffect`'s passive-ability
+  check and `MoveManager.CheckForAbilities` do the same against
+  `FigurineAbility.abilityName` via plain `switch` statements. There is no
+  compile-time link between the asset and the code: renaming a move's display
+  text, or a typo in either place, makes `StartCoroutine(string)` silently log a
+  Unity warning and do nothing — no exception. Adding a new figurine move or
+  ability means adding a correctly-named method/`case` to match the asset's
+  name field exactly, not the other way around.
+
+## Status effects: `PersistentEffects` opts out of per-turn decay
+
+- Every status effect normally loses one stack per turn via `buffs[statusEffect]--`
+  / `debuffs[statusEffect]--` in `Figurine.InflictBuffCoroutine` /
+  `InflictDebuffCoroutine`, and is removed once it hits 0. Both coroutines check
+  `FigurineEffect.PersistentEffects.Contains(statusEffect)` first and `yield
+  break` immediately if true, skipping the decrement/removal entirely.
+  Currently only `Lifesteal` is in that set, and it is only ever cleared by an
+  explicit move effect (`DeceptiveEnergy`'s `SelfBuffsToRemove`). Adding a new
+  effect to `PersistentEffects` means it will **never expire on its own** —
+  something else in the moveset must explicitly remove it, or it accumulates
+  forever once applied.
+
+## Bench / infirmary logic runs redundantly on all three peers, not server-authoritatively
+
+- Unlike the move/combat path (server validates → mutates → `ClientRpc`
+  informs), `SectionManager.Start()` subscribes `FigureDefeated` /
+  `SendUnitsToInfirmary` to shared static events (`Figurine.DefeatedEvent`,
+  `EndCombatEvent`, `PlayerUI.OnEndTurn`, etc.) with **no `IsServer`/`IsOwner`
+  gate at all**. Since those events fire identically on the server and both
+  clients, all three processes independently run the full bench-reshuffling
+  loop in `SendToInfirmary` — mutating `currentHealth`, `isDefeated`, and
+  calling `unitFigure.MoveFigure(...)` as a plain local method call, not
+  through a `ServerRpc`. This only stays consistent because the computation is
+  deterministic and all three peers see the same replicated inputs; it's a
+  different sync convention than the one documented above (one authoritative
+  actor + RPC), and would break if this logic ever depended on anything
+  peer-specific (randomness, timing, physics) instead of purely replicated
+  state. The one part that *is* correctly server-gated is the `if (IsServer)`
+  check around `NetworkObject.Despawn()` for spawnable figurines — don't assume
+  the rest of the method follows the same gating just because that one line
+  does.
 
 ## Cinematic / director camera (added for recording footage)
 

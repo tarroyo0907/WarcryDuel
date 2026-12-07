@@ -16,3 +16,5 @@ WARCRY Duel/UserSettings/*
 WARCRY Duel/EdgegapBridge/Project/bin/*
 WARCRY Duel/EdgegapBridge/Project/obj/*
 *.log
+WARCRY Duel/Assets/_Recovery/
+WARCRY Duel/Assets/_Recovery.meta
