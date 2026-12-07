@@ -108,6 +108,45 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
     This exact mix-up caused Ignitus's Growing Flames to hit allies instead of
     enemies after an ally-exclusion filter was added.
 
+### Defeat handling is queue-plus-flush, not immediate
+
+- `Figurine.Defeated()` doesn't remove a figure from the board itself — it
+  just sets `isDefeated = true` and fires `DefeatedEvent`, which
+  `SectionManager.FigureDefeated` uses to *queue* the figure into
+  `defeatedFigurines`. The actual board-to-infirmary move only happens when
+  something else later calls `SectionManager.SendUnitsToInfirmary()`, which
+  flushes that queue. `isDefeated` itself gates nothing in
+  `Multiplayer_Player`'s selection/move/attack detection — the only real
+  block is whether `CurrentSpacePos` has actually been changed to an
+  Infirmary tile yet, which only happens once the queue is flushed.
+- `SendUnitsToInfirmary` is wired to several unrelated trigger events
+  (`Multiplayer_GameManager.EndCombatEvent`, `PlayerUI.OnEndTurn`,
+  `Multiplayer_Player.OnCompletedExternalMove`, `Figurine.OnStopMoving`).
+  For combat deaths this is fine — `EndCombatEvent` reliably flushes the
+  queue right after. But a death with **no such event naturally following
+  it soon** leaves a 0-HP figure fully selectable/movable on the board until
+  one eventually fires. This is what broke status-effect kills (e.g. Burn
+  ticking a figure to 0 via `Figurine.InflictDebuffCoroutine`, which runs
+  off `Multiplayer_GameManager.OnChangeTurn` at the *start* of a turn, well
+  before any of those four events would naturally fire) — the figure stayed
+  on the board and interactable until the player happened to move some
+  other figure. Fixed by adding a dedicated `Figurine.OnDefeatedByStatusEffect`
+  event, fired right next to `Defeated()` in both status-effect coroutines,
+  that `SectionManager` also subscribes to — so a status-effect kill flushes
+  the queue immediately instead of waiting on an unrelated event.
+- Don't "fix" this class of bug by subscribing `SendUnitsToInfirmary`
+  directly to `Figurine.DefeatedEvent` itself. Primary combat damage
+  (`MoveManager`'s `Slash`/`Block`/etc.) also calls the same `TakeEffect()` →
+  `Defeated()` path, but much earlier than the player should see the figure
+  actually vanish — `EndCombatCoroutine` deliberately waits 2.5s for the
+  arena battle animation before despawning stand-ins and moving figures back,
+  *then* fires `EndCombatEvent`. Flushing on `DefeatedEvent` directly would
+  yank a combat-killed figure to the infirmary mid-animation, and could race
+  `EndCombatCoroutine`'s own repositioning of an already-moved/despawned
+  figure. Any new "defeat should flush immediately" case needs its own
+  narrowly-scoped event like `OnDefeatedByStatusEffect`, not a blanket hook
+  on `DefeatedEvent`.
+
 ## Cinematic / director camera (added for recording footage)
 
 - `Assets/Scripts/DirectorCamera.cs` — free-fly camera (WASD + QE, hold right mouse

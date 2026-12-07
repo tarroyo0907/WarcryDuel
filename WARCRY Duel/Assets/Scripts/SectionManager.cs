@@ -25,6 +25,7 @@ public class SectionManager : NetworkBehaviour
     void Start()
     {
         Figurine.DefeatedEvent += FigureDefeated;
+        Figurine.OnDefeatedByStatusEffect += SendUnitsToInfirmary;
         Multiplayer_GameManager.EndCombatEvent += SendUnitsToInfirmary;
         PlayerUI.OnEndTurn += SendUnitsToInfirmary;
         Multiplayer_Player.OnCompletedExternalMove += SendUnitsToInfirmary;

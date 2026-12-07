@@ -25,6 +25,7 @@ public class Figurine : NetworkBehaviour
     public static event FigurineHandler OnStartMoving;
     public static event FigurineHandler OnStopMoving;
     public static event FigurineHandler DefeatedEvent;
+    public static event FigurineHandler OnDefeatedByStatusEffect;
     public static event StatusEffectHandler InflictStatusEffectEvent;
     public static event MoveEffectHandler OnApplyMoveEffect;
     #endregion
@@ -241,6 +242,7 @@ public class Figurine : NetworkBehaviour
         {
             currentHealth = 0;
             Defeated();
+            OnDefeatedByStatusEffect?.Invoke(this);
         }
     }
 
@@ -299,6 +301,7 @@ public class Figurine : NetworkBehaviour
         {
             currentHealth = 0;
             Defeated();
+            OnDefeatedByStatusEffect?.Invoke(this);
         }
     }
     #endregion
