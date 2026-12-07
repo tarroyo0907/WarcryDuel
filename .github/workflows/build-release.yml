@@ -1,0 +1,125 @@
+name: Build and Release (PC + Android)
+
+# Builds the player-facing client (Windows + Android) and publishes a
+# GitHub Release. Only runs when you push a version tag (v*), or manually
+# via workflow_dispatch (pick the tag/branch to run it against from the
+# Actions tab) - nothing runs on ordinary pushes to main. This keeps
+# releases in your control, since you deploy the dedicated server to
+# Edgegap by hand and want client releases to line up with that.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+env:
+  UNITY_PROJECT_PATH: "WARCRY Duel"
+
+permissions:
+  contents: write
+
+jobs:
+  buildWindows:
+    name: Build Windows client
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Cache Library
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.UNITY_PROJECT_PATH }}/Library
+          key: Library-StandaloneWindows64-${{ hashFiles(format('{0}/Assets/**', env.UNITY_PROJECT_PATH)) }}
+          restore-keys: |
+            Library-StandaloneWindows64-
+
+      - name: Build Windows (StandaloneWindows64)
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          projectPath: ${{ env.UNITY_PROJECT_PATH }}
+          targetPlatform: StandaloneWindows64
+          buildName: WARCRYDuel
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-Build
+          path: build/StandaloneWindows64
+
+  buildAndroid:
+    name: Build Android client
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Cache Library
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.UNITY_PROJECT_PATH }}/Library
+          key: Library-Android-${{ hashFiles(format('{0}/Assets/**', env.UNITY_PROJECT_PATH)) }}
+          restore-keys: |
+            Library-Android-
+
+      - name: Build Android
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          projectPath: ${{ env.UNITY_PROJECT_PATH }}
+          targetPlatform: Android
+          buildName: WARCRYDuel
+          androidExportType: androidPackage
+          androidKeystoreName: user.keystore
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+
+      - name: Upload Android build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-Build
+          path: build/Android
+
+  release:
+    name: Publish GitHub Release
+    needs: [buildWindows, buildAndroid]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: Windows-Build
+          path: artifacts/Windows-Build
+
+      - name: Download Android build
+        uses: actions/download-artifact@v4
+        with:
+          name: Android-Build
+          path: artifacts/Android-Build
+
+      - name: Zip Windows build
+        run: |
+          cd artifacts/Windows-Build
+          zip -r ../../WARCRYDuel-Windows.zip .
+
+      - name: Locate Android APK
+        id: find-apk
+        run: |
+          APK_PATH=$(find artifacts/Android-Build -name "*.apk" | head -n 1)
+          echo "apkPath=$APK_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            WARCRYDuel-Windows.zip
+            ${{ steps.find-apk.outputs.apkPath }}
