@@ -303,6 +303,10 @@ public class MoveManager : NetworkBehaviour
     [ServerRpc]
     private void UseExternalMoveServerRpc(string selectedExternalMove, ServerRpcParams serverRpcParams = default)
     {
+        // A player only gets one External Move use per turn - re-checked here
+        // server-side regardless of what the UI already prevents.
+        if (Multiplayer_GameManager.Instance.ExternalMoveUsedThisTurn) { return; }
+
         localPlayer.activeExternalMove = selectedExternalMove;
 
         if (!localPlayer.CheckAutomaticExternalMoves(selectedExternalMove))

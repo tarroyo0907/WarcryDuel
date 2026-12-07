@@ -610,6 +610,7 @@ public class Multiplayer_Player : NetworkBehaviour
 
             FigurineMove usedMove = Resources.Load<FigurineMove>($"Moves/{activeExternalMove}");
             Multiplayer_GameManager.Instance.SetMoveCooldownToMax(selectedFigurine, usedMove);
+            Multiplayer_GameManager.Instance.MarkExternalMoveUsedThisTurn();
         }
         OnCompletedExternalMove?.Invoke(this);
         CompleteExternalMoveClientRpc(externalMoveAnnouncement);

@@ -281,8 +281,9 @@ public class PlayerUI : NetworkBehaviour
         Multiplayer_Player localPlayer = NetworkManager.Singleton.LocalClient.PlayerObject.gameObject.GetComponent<Multiplayer_Player>();
         if (figurineMove.moveType == FigurineMove.moveTypes.External)
         {
-            // Checks if the move is usable
-            if (localPlayer.SelectedFigurine.moveCooldowns[figurineMove] == 0)
+            // Checks if the move is usable, and that this turn's one External Move hasn't been used yet
+            if (localPlayer.SelectedFigurine.moveCooldowns[figurineMove] == 0 &&
+                !Multiplayer_GameManager.Instance.ExternalMoveUsedThisTurn)
             {
                 // Checks if the figure is a part of the player's team
                 if (localPlayer.SelectedFigurine.Team == localPlayer.playerTeam)

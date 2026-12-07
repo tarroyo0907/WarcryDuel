@@ -51,6 +51,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
     [Header("\nGameplay Fields")]
     [SerializeField] private int movementTurns = 1;
     [SerializeField] private bool canAttack = true;
+    [SerializeField] private bool externalMoveUsedThisTurn = false;
     [SerializeField] private int combatMovesCompleted = 0;
     [SerializeField] private GameObject BattleObjectLoc1;
     [SerializeField] private GameObject BattleObjectLoc2;
@@ -72,6 +73,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
     #region Properties
     public int MovementTurns { get { return movementTurns; } set { movementTurns = value; } }
     public bool CanAttack { get { return canAttack; } set { canAttack = value; } }
+    public bool ExternalMoveUsedThisTurn { get { return externalMoveUsedThisTurn; } }
     #endregion
 
     #region Base Methods
@@ -95,7 +97,6 @@ public class Multiplayer_GameManager : NetworkBehaviour
             BattleUI.OnBattleMoveChosen += CombatClash;
             MoveManager.OnMoveEnd += EndCombat;
             Multiplayer_Player.OnCompletedMoveEffect += CompletedMoveEffect;
-            Multiplayer_Player.OnCompletedExternalMove += CompletedExternalMove;
             Figurine.OnStopMoving += CheckForWin;
             NetworkManager.SceneManager.OnLoadEventCompleted += StartGame;
             Multiplayer_Player.OnPartyLoaded += OnPlayerPartyLoaded;
@@ -165,6 +166,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
         GameBattleState = newState;
         Debug.Log("Game Battle State : " + GameBattleState);
         currentTurn++;
+        externalMoveUsedThisTurn = false;
         OnChangeTurn?.Invoke(previousState, newState);
     }
 
@@ -194,6 +196,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
             }
             movementTurns = 1;
             canAttack = true;
+            externalMoveUsedThisTurn = false;
             activeMoveEffect = FigurineEffect.MoveEffects.None;
             MoveEffectState = MoveEffectStateEnum.INACTIVE;
             player1.selectedFigurine = null;
@@ -339,6 +342,23 @@ public class Multiplayer_GameManager : NetworkBehaviour
         FigurineMove figurineMove = Resources.Load<FigurineMove>($"Moves/{moveName}");
 
         figurine.moveCooldowns[figurineMove] = moveCooldownValue;
+    }
+
+    // Marks that this turn's one allowed External Move has been used, and
+    // syncs that to clients so the UI can hide the option for the rest of
+    // the turn. Reset back to false in ChangeTurn()/UpdateGameStateClientRpc.
+    public void MarkExternalMoveUsedThisTurn()
+    {
+        if (!IsServer) { return; }
+
+        externalMoveUsedThisTurn = true;
+        MarkExternalMoveUsedThisTurnClientRpc();
+    }
+
+    [ClientRpc]
+    private void MarkExternalMoveUsedThisTurnClientRpc()
+    {
+        externalMoveUsedThisTurn = true;
     }
 
     #endregion
@@ -818,11 +838,5 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
     #endregion
 
-    #region External Moves
-    private void CompletedExternalMove(Multiplayer_Player player)
-    {
-        ChangeTurn();
-    }
-    #endregion
     #endregion
 }
