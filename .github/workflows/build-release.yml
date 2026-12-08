@@ -12,7 +12,10 @@ name: Build and Release (PC + Android)
 # game-ci/unity-builder@v6 tries file activation first, then automatically
 # falls back to acquiring a Personal seat directly via UNITY_EMAIL/
 # UNITY_PASSWORD - no manual UNITY_LICENSING_METHOD override needed. Plus
-# the 4 ANDROID_* signing secrets.
+# the 4 ANDROID_* signing secrets. GITHUB_TOKEN is passed through so
+# unity-builder@v6's "latest game-ci CLI" version lookup authenticates
+# against the GitHub API (5000 req/hr) instead of the 60 req/hr
+# unauthenticated limit, which shared-IP Actions runners can exhaust.
 on:
   push:
     tags:
@@ -49,6 +52,7 @@ jobs:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: ${{ env.UNITY_PROJECT_PATH }}
           targetPlatform: StandaloneWindows64
@@ -83,6 +87,7 @@ jobs:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: ${{ env.UNITY_PROJECT_PATH }}
           targetPlatform: Android
