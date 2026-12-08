@@ -143,7 +143,7 @@ public class MoveManager : NetworkBehaviour
         Figurine enemyFigurine = (Figurine)parameters[1];
         int playerFigurineAttack = (int)parameters[2];
 
-        enemyFigurine.incomingEffect.IncomingDamage += (int)(playerFigurineAttack * 3.0);
+        enemyFigurine.incomingEffect.IncomingDamage += (int)(playerFigurineAttack * 2.0);
         yield return new WaitForSeconds(MoveDelay);
         enemyFigurine.TakeEffect();
     }
