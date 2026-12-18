@@ -95,7 +95,7 @@ public class PFXManager : NetworkBehaviour
     }
     private void SelectFigureParticles()
     {
-        if ((int)Multiplayer_GameManager.Instance.GameBattleState == (int)NetworkManager.Singleton.LocalClientId)
+        if ((int)Multiplayer_GameManager.Instance.GameBattleState == OfflineMatch.LocalPlayerID)
         {
             Debug.Log("Displaying Select Team Figure Particles!!!");
             Multiplayer_Player player = NetworkManager.Singleton.LocalClient.PlayerObject.gameObject.GetComponent<Multiplayer_Player>();
@@ -355,7 +355,7 @@ public class PFXManager : NetworkBehaviour
         Multiplayer_Player localPlayer = NetworkManager.Singleton.LocalClient.PlayerObject.gameObject.GetComponent<Multiplayer_Player>();
 
         // Only display for local player
-        if (localPlayer.OwnerClientId == (ulong)Multiplayer_GameManager.Instance.GameBattleState)
+        if (localPlayer.playerID == (int)Multiplayer_GameManager.Instance.GameBattleState)
         {
             switch (externalMoveName)
             {

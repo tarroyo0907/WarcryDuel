@@ -71,6 +71,11 @@ public class Multiplayer_Player : NetworkBehaviour
     public Figurine SelectedFigurine { get { return selectedFigurine; } }
     public bool IsHighlightingPositions { get { return isHighlightingPositions; } set { isHighlightingPositions = value; } }
     public int MoveEffectCount { get { return moveEffects.Count; } }
+
+    // Set before spawning. The offline host owns both players, so IsOwner alone
+    // can't tell the person on this device apart from the bot.
+    public bool IsBot { get; set; }
+    public bool IsLocalHuman { get { return IsOwner && !IsBot; } }
     #endregion
 
     #region Base Methods
@@ -87,7 +92,8 @@ public class Multiplayer_Player : NetworkBehaviour
         DontDestroyOnLoad(this);
 
         // Initialization
-        playerID = (int)OwnerClientId;
+        if (OfflineMatch.IsActive) { playerID = IsBot ? OfflineMatch.BotPlayerID : OfflineMatch.HumanPlayerID; }
+        else { playerID = (int)OwnerClientId; }
         playerTeam = "Player " + playerID;
 
         // Runs Delegates for both players
@@ -113,7 +119,7 @@ public class Multiplayer_Player : NetworkBehaviour
     // Update is called once per frame
     void Update()
     {
-        if (!IsOwner) { return; }
+        if (!IsLocalHuman) { return; }
 
         // Checks if player touches the screen or clicks the mouse
         if ((Input.GetMouseButtonDown(0) || Input.touchCount > 0) && canInteract)
@@ -154,7 +160,7 @@ public class Multiplayer_Player : NetworkBehaviour
     public void PlayerInteractServerRpc(string hitName, ServerRpcParams serverRpcParams = default)
     {
         // Checks if it's the clients turn
-        ulong playerID = serverRpcParams.Receive.SenderClientId;
+        ulong senderClientID = serverRpcParams.Receive.SenderClientId;
         GameObject hit = GameObject.Find(hitName);
         if (hit == null)
         {
@@ -165,7 +171,7 @@ public class Multiplayer_Player : NetworkBehaviour
         {
             Send = new ClientRpcSendParams
             {
-                TargetClientIds = new ulong[] { playerID }
+                TargetClientIds = new ulong[] { senderClientID }
             }
         };
 
@@ -193,7 +199,7 @@ public class Multiplayer_Player : NetworkBehaviour
         }
 
         // Check if there is a current external move active
-        if (activeExternalMove != "" && OwnerClientId == (ulong) Multiplayer_GameManager.Instance.GameBattleState)
+        if (activeExternalMove != "" && playerID == (int) Multiplayer_GameManager.Instance.GameBattleState)
         {
             CompleteExternalMove(hit);
             OnPlayerInteractCompleteClientRpc(hit.name, clientRpcParams);
@@ -201,7 +207,7 @@ public class Multiplayer_Player : NetworkBehaviour
         }
 
         // Checks if its the player's turn
-        if (OwnerClientId == (ulong) Multiplayer_GameManager.Instance.GameBattleState)
+        if (playerID == (int) Multiplayer_GameManager.Instance.GameBattleState)
         {
             if (DetectAttackFigure(hit, serverRpcParams)) { OnPlayerInteractCompleteClientRpc(hit.name, clientRpcParams); return; }
             if (DetectMoveFigure(hit, serverRpcParams))
@@ -291,6 +297,10 @@ public class Multiplayer_Player : NetworkBehaviour
     [ClientRpc]
     private void UpdateFigurePositionClientRpc(string figureName, string newFigureSpaceName)
     {
+        // This tells clients the destination early. MovementSequence still needs the
+        // server's copy to hold the starting space, and the host shares that copy.
+        if (IsHost) { return; }
+
         try
         {
             Figurine figurine = GameObject.Find(figureName).GetComponent<Figurine>();
@@ -378,7 +388,7 @@ public class Multiplayer_Player : NetworkBehaviour
             {
                 IsHighlightingPositions = false;
 
-                if (OwnerClientId == (ulong)Multiplayer_GameManager.Instance.GameBattleState &&
+                if (playerID == (int)Multiplayer_GameManager.Instance.GameBattleState &&
                     !selectedFigurine.CurrentSpacePos.name.Contains("Infirmary"))
                 {
                     // Checks if the player can still move this turn
@@ -467,8 +477,8 @@ public class Multiplayer_Player : NetworkBehaviour
                     Debug.Log("Starting Battle Attack Sequence");
 
                     // Sets both player's figures
-                    Multiplayer_Player player1 = NetworkManager.Singleton.ConnectedClients[1].PlayerObject.GetComponent<Multiplayer_Player>();
-                    Multiplayer_Player player2 = NetworkManager.Singleton.ConnectedClients[2].PlayerObject.GetComponent<Multiplayer_Player>();
+                    Multiplayer_Player player1 = Multiplayer_GameManager.Instance.player1;
+                    Multiplayer_Player player2 = Multiplayer_GameManager.Instance.player2;
 
                     if (playerID == 1)
                     {
@@ -1063,6 +1073,12 @@ public class Multiplayer_Player : NetworkBehaviour
     private void LoadPlayerTeams()
     {
         Debug.Log("Loading Player Teams after event was invoked!");
+        if (IsBot)
+        {
+            SendPlayerTeamToServerRpc(JsonUtility.ToJson(new PlayerTeamData { figureNames = OfflineMatch.BotTeam }));
+            return;
+        }
+
         string savedTeamString = File.ReadAllText(Application.persistentDataPath + "/savedTeam.txt");
 
         if (IsOwner)

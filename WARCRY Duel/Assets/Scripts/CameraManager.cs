@@ -54,7 +54,7 @@ public class CameraManager : MonoBehaviour
     {
         Debug.Log("Enabling Main Camera Method");
 
-        switch (NetworkManager.Singleton.LocalClientId)
+        switch (OfflineMatch.LocalPlayerID)
         {
             case 1:
                 if (player1Camera != null)
@@ -83,7 +83,7 @@ public class CameraManager : MonoBehaviour
                 break;
 
             // The dedicated server has no entry in ConnectedClients for
-            // itself, so LocalClientId never resolves to 1 or 2 here. That
+            // itself, so LocalPlayerID never resolves to 1 or 2 here. That
             // makes this the server-only branch, not a fallback for
             // unexpected client ids.
             default:
@@ -121,7 +121,7 @@ public class CameraManager : MonoBehaviour
     public void EnableBattleCamera(Multiplayer_Player player)
     {
         Debug.Log("Enabling Battle Camera Method");
-        switch (NetworkManager.Singleton.LocalClientId)
+        switch (OfflineMatch.LocalPlayerID)
         {
             case 1:
                 player1Camera.GetComponent<Camera>().enabled = false;

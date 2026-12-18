@@ -28,6 +28,7 @@ public class MainMenuManager : NetworkBehaviour
     [SerializeField] private Button battleButton;
     [SerializeField] private Button partyButton;
     [SerializeField] private Button startServerButton;
+    [SerializeField] private Button offlineBattleButton;
 
     [SerializeField] private GameObject partyFigurines;
     [SerializeField] private GameObject favoriteCharacter;
@@ -147,6 +148,11 @@ public class MainMenuManager : NetworkBehaviour
         });
 
         startServerButton.onClick.AddListener(() => { StartLocalServer(); });
+
+        if (offlineBattleButton != null)
+        {
+            offlineBattleButton.onClick.AddListener(StartOfflineMatch);
+        }
     }
 
     // Update is called once per frame
@@ -517,6 +523,13 @@ public class MainMenuManager : NetworkBehaviour
         }
     }
 
+    #region Offline Match Functionality
+    public void StartOfflineMatch()
+    {
+        OfflineMatch.Begin();
+    }
+    #endregion
+
     #region Local Match Functionality
     private async void FindLocalMatch()
     {
@@ -527,6 +540,9 @@ public class MainMenuManager : NetworkBehaviour
 
     private void LocalServerTesting()
     {
+        // An offline match loads the battle itself and waits for nobody
+        if (OfflineMatch.IsActive) { return; }
+
         if (IsServer)
         {
             NetworkManager.Singleton.OnClientConnectedCallback += ChangeNetworkScene;
@@ -572,8 +588,16 @@ public class MainMenuManager : NetworkBehaviour
             await UnityServices.InitializeAsync(initializationOptions);
 
 #if !DEDICATED_SERVER
-            await AuthenticationService.Instance.SignInAnonymouslyAsync();
-            Debug.Log("Signed In Anonymously");
+            try
+            {
+                await AuthenticationService.Instance.SignInAnonymouslyAsync();
+                Debug.Log("Signed In Anonymously");
+            }
+            catch (RequestFailedException exception)
+            {
+                // No connection: matchmaking won't work, but offline matches still do
+                Debug.LogWarning($"Sign in failed, online play is unavailable: {exception.Message}");
+            }
 #endif
         }
     }

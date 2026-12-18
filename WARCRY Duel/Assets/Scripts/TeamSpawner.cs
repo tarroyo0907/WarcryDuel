@@ -57,6 +57,9 @@ public class TeamSpawner : NetworkBehaviour
     /// <param name="player">Player's Event that triggered this method</param>
     public void LayoutFigurines (Multiplayer_Player player)
     {
+        // PrepareGame is static, and the offline host owns both players' spawners
+        if (player != this.player) { return; }
+
         Debug.Log("Spawning Figurines!");
         playerTeamPrefabs = player.PlayerTeamPrefabs;
 
@@ -87,7 +90,7 @@ public class TeamSpawner : NetworkBehaviour
     public void SpawnNetworkFigurineServerRpc(ServerRpcParams serverRpcParams = default)
     {
         // Figures out which bench to spawn the figurines at
-        switch (player.OwnerClientId)
+        switch (player.playerID)
         {
             case 1:
                 spawnTransform = GameObject.Find(player1Bench.name).transform;
@@ -132,24 +135,24 @@ public class TeamSpawner : NetworkBehaviour
             }
 
             spawnedFigurine.transform.Rotate(new Vector3(0, 1, 0), -90);
-            string teamName = "Player " + player.OwnerClientId;
+            string teamName = "Player " + player.playerID;
             spawnedFigurine.name = teamName + " - " + spawnedFigurine.name + " " + figurineNumber;
             spawnedFigurine.GetComponent<Figurine>().CurrentSpacePos = benchSpot;
             spawnedFigurine.tag = "Figurine";
             spawnedFigurine.GetComponent<Figurine>().Team = teamName;
 
             // Rotate Figurine 180 degrees if they are player 2
-            if (player.OwnerClientId == 2)
+            if (player.playerID == 2)
             {
                 spawnedFigurine.transform.Rotate(new Vector3(0, 1, 0), 180);
             }
             spawnedFigurine.GetComponent<Figurine>().StoreOriginalAlignment();
             player.PlayerTeamUnits.Add(spawnedFigurine);
-            UpdatePlayerUnitsClientRpc(spawnedFigurine, spawnedFigurine.name, benchSpot.name, teamName, player.OwnerClientId);
+            UpdatePlayerUnitsClientRpc(spawnedFigurine, spawnedFigurine.name, benchSpot.name, teamName, player.playerID);
         }
 
         Debug.Log("Completed Server RPC");
-        FiguresSpawnedClientRpc(clientRpcParams);
+        if (!player.IsBot) { FiguresSpawnedClientRpc(clientRpcParams); }
     }
 
     [ClientRpc]
@@ -159,7 +162,7 @@ public class TeamSpawner : NetworkBehaviour
     }
 
     [ClientRpc]
-    private void UpdatePlayerUnitsClientRpc(NetworkObjectReference figurine, string figurineName, string benchSpotName, string teamName, ulong playerID)
+    private void UpdatePlayerUnitsClientRpc(NetworkObjectReference figurine, string figurineName, string benchSpotName, string teamName, int playerID)
     {
         Debug.Log("Adding Figurine to Player List");
         figurine.TryGet(out NetworkObject figurineObject);
@@ -170,9 +173,10 @@ public class TeamSpawner : NetworkBehaviour
         figure.currentHealth = figure.totalHealth;
         figurineObject.gameObject.tag = "Figurine";
 
-        if (NetworkManager.Singleton.LocalClientId == playerID)
+        if (OfflineMatch.LocalPlayerID == playerID)
         {
-            player.PlayerTeamUnits.Add(figurine);
+            // The host already added it in SpawnNetworkFigurineServerRpc
+            if (!IsHost) { player.PlayerTeamUnits.Add(figurine); }
         }
         else
         {

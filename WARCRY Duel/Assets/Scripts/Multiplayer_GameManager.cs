@@ -84,6 +84,12 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
         NetworkManager.SceneManager.OnLoadComplete += SceneLoaded;
 
+        // Not in Start(): an offline host has no other clients to wait for, so this
+        // event can fire before any Start() in the scene has run.
+        if (NetworkManager.Singleton.IsServer)
+        {
+            NetworkManager.SceneManager.OnLoadEventCompleted += StartGame;
+        }
     }
 
     // Start is called before the first frame update
@@ -98,7 +104,6 @@ public class Multiplayer_GameManager : NetworkBehaviour
             MoveManager.OnMoveEnd += EndCombat;
             Multiplayer_Player.OnCompletedMoveEffect += CompletedMoveEffect;
             Figurine.OnStopMoving += CheckForWin;
-            NetworkManager.SceneManager.OnLoadEventCompleted += StartGame;
             Multiplayer_Player.OnPartyLoaded += OnPlayerPartyLoaded;
 
             // Grabs both players if they are connected
@@ -111,6 +116,14 @@ public class Multiplayer_GameManager : NetworkBehaviour
             {
                 player1 = NetworkManager.Singleton.ConnectedClients[1].PlayerObject.GetComponent<Multiplayer_Player>();
                 player2 = NetworkManager.Singleton.ConnectedClients[2].PlayerObject.GetComponent<Multiplayer_Player>();
+            }
+            else if (OfflineMatch.IsActive)
+            {
+                foreach (Multiplayer_Player player in FindObjectsByType<Multiplayer_Player>(FindObjectsSortMode.None))
+                {
+                    if (player.IsBot) { player2 = player; }
+                    else { player1 = player; }
+                }
             }
 
         }
@@ -138,6 +151,10 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
     IEnumerator StartGameCoroutine()
     {
+        // Lets every Start() in the scene finish subscribing first (see Awake)
+        yield return null;
+        yield return null;
+
         Debug.Log("Invoking Player Team Loading!");
         LoadPlayerTeamClientRpc();
 
@@ -165,7 +182,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
         Debug.Log("Changing Game State!");
         GameBattleState = newState;
         Debug.Log("Game Battle State : " + GameBattleState);
-        currentTurn++;
+        if (!IsHost) { currentTurn++; }    // The server side already counted this turn
         externalMoveUsedThisTurn = false;
         OnChangeTurn?.Invoke(previousState, newState);
     }
@@ -367,7 +384,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
     private void StartCombat(Multiplayer_Player player)
     {
         // Sets the combat state to the state that matches the player's ID
-        FigureCombatState = (FigureCombatEnum)player.OwnerClientId;
+        FigureCombatState = (FigureCombatEnum)player.playerID;
 
         // Leaves a stand-in behind on the board before the real figures
         // teleport away to fight, on this process and every client's.
@@ -375,7 +392,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
         SpawnBattleStandInsClientRpc(player.playerBattleFigure.gameObject, player.enemyBattleFigure.gameObject);
 
         // Moves Figures to their Battle Locations depending on their client ID
-        if (player.OwnerClientId == 1)
+        if (player.playerID == 1)
         {
             player.playerBattleFigure.transform.position = BattleObjectLoc1.transform.position;
             player.playerBattleFigure.transform.rotation = BattleObjectLoc1.transform.rotation;
@@ -383,7 +400,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
             player.enemyBattleFigure.transform.position = BattleObjectLoc2.transform.position;
             player.enemyBattleFigure.transform.rotation = BattleObjectLoc2.transform.rotation;
         }
-        else if (player.OwnerClientId == 2)
+        else if (player.playerID == 2)
         {
             player.playerBattleFigure.transform.position = BattleObjectLoc2.transform.position;
             player.playerBattleFigure.transform.rotation = BattleObjectLoc2.transform.rotation;

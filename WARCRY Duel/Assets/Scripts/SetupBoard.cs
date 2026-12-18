@@ -28,14 +28,15 @@ public class SetupBoard : NetworkBehaviour
     private void Awake()
     {
         Instance = this;
+
+        // Not in Start(): see Multiplayer_GameManager.Awake
+        NetworkManager.SceneManager.OnLoadEventCompleted += CreateLinePaths;
     }
 
     // Start is called before the first frame update
     void Start()
     {
         Debug.Log("Setup Board Initiated!");
-        NetworkManager.SceneManager.OnLoadEventCompleted += CreateLinePaths;
-        boardSpacesArray = GameObject.FindGameObjectsWithTag("BoardSpace");
     }
 
     // Update is called once per frame
@@ -46,6 +47,7 @@ public class SetupBoard : NetworkBehaviour
 
     private void CreateLinePaths(string sceneName, LoadSceneMode loadSceneMode, List<ulong> clientsCompleted, List<ulong> clientsTimedOut)
     {
+        boardSpacesArray = GameObject.FindGameObjectsWithTag("BoardSpace");
         foreach (GameObject boardSpace in boardSpacesArray)
         {
             // Doesn't draw a line if the board space is a Bench Slot or Infirmary

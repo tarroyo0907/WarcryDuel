@@ -102,7 +102,8 @@ public class Figurine : NetworkBehaviour
         Multiplayer_GameManager.EndCombatEvent += EnableFigurineHealthBar;
 
         int figureOwnerID = int.Parse(team.Replace("Player ", ""));
-        if (NetworkManager.Singleton.LocalClientId == (ulong) figureOwnerID)
+        // Offline, the host also ticks the bot's figures: there's no second client to
+        if (OfflineMatch.IsActive || OfflineMatch.LocalPlayerID == figureOwnerID)
         {
             Multiplayer_GameManager.OnChangeTurn += InflictStatusEffect;
         }
@@ -197,12 +198,14 @@ public class Figurine : NetworkBehaviour
     [ClientRpc]
     private void InflictBuffClientRpc(int statusEffectEnum)
     {
+        if (IsHost) { return; }    // Already ticked by InflictStatusEffectServerRpc
         StartCoroutine(InflictBuffCoroutine(statusEffectEnum));
     }
 
     [ClientRpc]
     private void InflictDebuffClientRpc(int statusEffectEnum)
     {
+        if (IsHost) { return; }    // Already ticked by InflictStatusEffectServerRpc
         StartCoroutine(InflictDebuffCoroutine(statusEffectEnum));
     }
 
@@ -507,6 +510,7 @@ public class Figurine : NetworkBehaviour
     [ClientRpc]
     private void FigureStopMovingClientRpc()
     {
+        if (IsHost) { return; }    // Already invoked by MovementSequence
         // Invokes the Figure Stop Moving Event on both clients
         OnStopMoving.Invoke(this);
     }

@@ -112,7 +112,7 @@ public class PlayerUI : NetworkBehaviour
 
     private void Awake()
     {
-        if (!IsServer)
+        if (!IsServer || IsHost)
         {
             // Subscribing to Events
             Multiplayer_GameManager.OnGameStart += ChangeTurnUI;
@@ -158,10 +158,10 @@ public class PlayerUI : NetworkBehaviour
 
         EndTurnButton.onClick.AddListener(() => { OnEndTurnButtonClick(); });
 
-        if (!IsServer)
+        if (!IsServer || IsHost)
         {
             // Switches UI to project to the player's camera perspective
-            if (NetworkManager.Singleton.LocalClientId == 1)
+            if (OfflineMatch.LocalPlayerID == 1)
             {
                 playerCanvas.renderMode = RenderMode.ScreenSpaceCamera;
                 playerCanvas.worldCamera = GameObject.Find("Player 1 Camera").GetComponent<Camera>();
@@ -169,7 +169,7 @@ public class PlayerUI : NetworkBehaviour
 
             }
 
-            if (NetworkManager.Singleton.LocalClientId == 2)
+            if (OfflineMatch.LocalPlayerID == 2)
             {
                 playerCanvas.renderMode = RenderMode.ScreenSpaceCamera;
                 playerCanvas.worldCamera = GameObject.Find("Player 2 Camera").GetComponent<Camera>();
@@ -289,7 +289,7 @@ public class PlayerUI : NetworkBehaviour
                 if (localPlayer.SelectedFigurine.Team == localPlayer.playerTeam)
                 {
                     // Checks if it is your turn
-                    if (localPlayer.OwnerClientId == (ulong) Multiplayer_GameManager.Instance.GameBattleState)
+                    if (localPlayer.playerID == (int) Multiplayer_GameManager.Instance.GameBattleState)
                     {
                         // Check if the unit isn't in the infirmary
                         string parentName = localPlayer.SelectedFigurine.CurrentSpacePos.transform.parent.gameObject.name;
@@ -460,6 +460,16 @@ public class PlayerUI : NetworkBehaviour
         EndTurnServerRpc();
 
         EndTurnButton.gameObject.SetActive(false);
+
+        // On a host the ServerRpc above already raised this; twice would skip a turn
+        if (!IsHost) { OnEndTurn?.Invoke(); }
+    }
+
+    /// <summary>
+    /// Ends the current turn from server code, for a player with no UI (the bot).
+    /// </summary>
+    public static void EndTurnOnServer()
+    {
         OnEndTurn?.Invoke();
     }
 
@@ -487,7 +497,7 @@ public class PlayerUI : NetworkBehaviour
         }
 
         // Checks if it is the player's turn
-        if ((ulong) newState == NetworkManager.Singleton.LocalClientId)
+        if ((int) newState == OfflineMatch.LocalPlayerID)
         {
             EndTurnButton.gameObject.SetActive(true);
         }
@@ -507,7 +517,7 @@ public class PlayerUI : NetworkBehaviour
         if (previousState == Multiplayer_GameManager.MultiplayerBattleState.PLAYERONETURN ||
             previousState == Multiplayer_GameManager.MultiplayerBattleState.PLAYERTWOTURN)
         {
-            if ((ulong)previousState != NetworkManager.Singleton.LocalClientId)
+            if ((int)previousState != OfflineMatch.LocalPlayerID)
             {
                 TurnIndicatorText.text = "Your Turn";
                 TurnIndicatorText.color = Color.blue;
@@ -534,7 +544,7 @@ public class PlayerUI : NetworkBehaviour
         string Winner = Multiplayer_GameManager.Instance.gameWinner;
 
         // Checks if this player is the winner
-        if (Winner.Contains(NetworkManager.Singleton.LocalClientId.ToString()))
+        if (Winner.Contains(OfflineMatch.LocalPlayerID.ToString()))
         {
             TurnIndicatorText.text = "You Win!";
             TurnIndicatorText.color = Color.blue;

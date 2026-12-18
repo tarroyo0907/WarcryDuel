@@ -37,7 +37,7 @@ public class MoveManager : NetworkBehaviour
 
         Debug.Log("MOVE MANAGER : " + IsOwner);
 
-        if (!IsOwner) { return; }
+        if (!localPlayer.IsLocalHuman) { return; }
         PlayerUI.OnPressExternalMoveButton += UseExternalMove;
     }
 

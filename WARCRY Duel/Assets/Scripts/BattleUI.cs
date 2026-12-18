@@ -105,7 +105,7 @@ public class BattleUI : NetworkBehaviour
     void Start()
     {
         Debug.Log("BATTLE UI IS SERVER : " + IsServer);
-        if (!IsServer)
+        if (!IsServer || IsHost)
         {
             Multiplayer_Player.OnBattleStart += ToggleBattleUICanvas;
             Multiplayer_Player.OnBattleStart += DisplayBattleUI;
@@ -120,7 +120,7 @@ public class BattleUI : NetworkBehaviour
         {
             Multiplayer_Player.OnBattleStart += StartMoveCountdown;
             Multiplayer_GameManager.InitiateMoves += ClearMoveCountdown;
-            return;
+            if (!IsHost) { return; }
         }
 
         move1Button.onClick.AddListener(() => MoveSelected(move1Button));
@@ -131,12 +131,12 @@ public class BattleUI : NetworkBehaviour
 
         // Switches UI to project to the player's camera perspective
         battleCanvas.renderMode = RenderMode.ScreenSpaceCamera;
-        if (NetworkManager.Singleton.LocalClientId == 1)
+        if (OfflineMatch.LocalPlayerID == 1)
         {
             battleCanvas.worldCamera = GameObject.Find("Player 1 Battle Camera").GetComponent<Camera>();
         }
 
-        if (NetworkManager.Singleton.LocalClientId == 2)
+        if (OfflineMatch.LocalPlayerID == 2)
         {
             battleCanvas.worldCamera = GameObject.Find("Player 2 Battle Camera").GetComponent<Camera>();
         }
@@ -361,7 +361,7 @@ public class BattleUI : NetworkBehaviour
 
         // Sets the player's move to the one given by the server
         player.combatMove = Resources.Load<FigurineMove>($"Moves/{moveName}");
-        DisplayPlayerMoveLabel(player.OwnerClientId, moveName);
+        DisplayPlayerMoveLabel(player.playerID, moveName);
 
         // Invokes the BattleMoveChosen Event
         OnBattleMoveChosen?.Invoke();
@@ -453,9 +453,9 @@ public class BattleUI : NetworkBehaviour
     }
     #endregion
 
-    private void DisplayPlayerMoveLabel(ulong ownerClientID, string moveName)
+    private void DisplayPlayerMoveLabel(int playerID, string moveName)
     {
-        if (ownerClientID == NetworkManager.LocalClientId)
+        if (playerID == OfflineMatch.LocalPlayerID)
         {
             playerMoveLabel.gameObject.SetActive(true);
             playerMoveDisplayText.text = moveName;
@@ -464,7 +464,7 @@ public class BattleUI : NetworkBehaviour
 
     private void DisplayEnemyMoveLabel(string moveName, Multiplayer_Player attacker)
     {
-        if (attacker.OwnerClientId != NetworkManager.LocalClientId)
+        if (attacker.playerID != OfflineMatch.LocalPlayerID)
         {
             enemyMoveLabel.gameObject.SetActive(true);
             enemyMoveDisplayText.text = moveName;
