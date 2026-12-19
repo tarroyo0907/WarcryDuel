@@ -169,7 +169,8 @@ public class TeamSpawner : NetworkBehaviour
         Figurine figure = figurineObject.gameObject.GetComponent<Figurine>();
         figure.name = figurineName;
         figure.Team = teamName;
-        figure.CurrentSpacePos = GameObject.Find(benchSpotName);
+        // The host already has the right slot; both benches reuse the same slot names
+        if (!IsHost) { figure.CurrentSpacePos = GameObject.Find(benchSpotName); }
         figure.currentHealth = figure.totalHealth;
         figurineObject.gameObject.tag = "Figurine";
 

@@ -540,6 +540,10 @@ public class Figurine : NetworkBehaviour
     [ClientRpc]
     public void UpdateFigurePositionClientRpc(string newSpacePosName)
     {
+        // Both benches reuse the same slot names, so a lookup by name could replace
+        // the host's correct space with the other player's
+        if (IsHost) { return; }
+
         currentSpacePos = GameObject.Find(newSpacePosName);
     }
 
@@ -849,6 +853,8 @@ public class Figurine : NetworkBehaviour
     [ClientRpc]
     public void UpdateGameplayValuesClientRpc(string currentSpacePos, string teamName, Quaternion originalRotation)
     {
+        if (IsHost) { return; }    // Already set, see UpdateFigurePositionClientRpc
+
         this.currentSpacePos = GameObject.Find(currentSpacePos);
         this.team = teamName;
         this.originalRotation = originalRotation;
