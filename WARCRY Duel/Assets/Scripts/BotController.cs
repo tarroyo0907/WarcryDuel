@@ -29,6 +29,10 @@ public class BotController : MonoBehaviour
     private BotEvaluator evaluator;
     private BotPlanner planner;
 
+    // Where the bot's last few turns ended, so it doesn't shuffle back and forth forever
+    private const int RememberedPositions = 8;
+    private readonly Queue<string> recentPositions = new Queue<string>();
+
     private void Awake()
     {
         player = GetComponent<Multiplayer_Player>();
@@ -75,6 +79,9 @@ public class BotController : MonoBehaviour
             if (externalBlocked) { state.ExternalUsed = true; }
             if (moveBlocked) { state.MovementTurns = 0; }
             EnsurePlanner(state.Board);
+            Dictionary<string, int> recent = new Dictionary<string, int>();
+            foreach (string position in recentPositions) { recent[position] = recent.TryGetValue(position, out int times) ? times + 1 : 1; }
+            planner.RecentPositions = recent;
 
             Task<BotTurnPlan> thinking = Task.Run(() => planner.BestTurn(state));
             yield return new WaitUntil(() => thinking.IsCompleted);
@@ -138,6 +145,7 @@ public class BotController : MonoBehaviour
                     yield break;
 
                 default:
+                    RememberPosition(plan.FinalPosition);
                     PlayerUI.EndTurnOnServer();
                     yield break;
             }
@@ -145,6 +153,13 @@ public class BotController : MonoBehaviour
 
         yield return new WaitUntil(() => !SectionManager.IsInfirmaryAnimating);
         if (IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) && !IsGameOver()) { PlayerUI.EndTurnOnServer(); }
+    }
+
+    private void RememberPosition(string position)
+    {
+        if (position == null) { return; }
+        recentPositions.Enqueue(position);
+        while (recentPositions.Count > RememberedPositions) { recentPositions.Dequeue(); }
     }
 
     private bool UseExternal(BotAction action)

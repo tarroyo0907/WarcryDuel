@@ -31,6 +31,7 @@ namespace WarcryBot
         public List<BotAction> Actions = new List<BotAction>();
         public double Score;
         public int TurnsTried;
+        public string FinalPosition;    // PositionKey after the turn, when it ends without a fight
 
         public override string ToString()
         {
@@ -59,22 +60,26 @@ namespace WarcryBot
         // move, then a fight or the end of the turn
         public BotTurnPlan BestTurn(BotGameState start)
         {
-            // The bot always moves when it can: turns with a move beat turns without one
             BotTurnPlan best = null;
-            BotTurnPlan bestWithMove = null;
             int tried = 0;
 
-            void Consider(List<BotAction> actions, double score)
+            // Passing is usually a losing habit, so a turn without a move costs something when a
+            // move was possible; but it isn't forbidden, for when every move would hurt
+            bool couldMove = false;
+            foreach (var unused in MovesFrom(start)) { couldMove = true; break; }
+
+            void Consider(List<BotAction> actions, double score, string finalPosition = null)
             {
                 tried++;
+                if (couldMove && !actions.Exists(a => a.Type == BotAction.Kind.Move)) { score -= evaluator.W.NoMove; }
+                if (finalPosition != null && RecentPositions != null && RecentPositions.TryGetValue(finalPosition, out int times))
+                {
+                    score -= evaluator.W.Repeat * times;
+                }
                 score += random.NextDouble() * 0.01;      // breaks ties without favouring list order
                 if (best == null || score > best.Score)
                 {
-                    best = new BotTurnPlan { Actions = new List<BotAction>(actions), Score = score };
-                }
-                if (actions.Exists(a => a.Type == BotAction.Kind.Move) && (bestWithMove == null || score > bestWithMove.Score))
-                {
-                    bestWithMove = new BotTurnPlan { Actions = new List<BotAction>(actions), Score = score };
+                    best = new BotTurnPlan { Actions = new List<BotAction>(actions), Score = score, FinalPosition = finalPosition };
                 }
             }
 
@@ -84,7 +89,7 @@ namespace WarcryBot
                 BotGameState ended = state.Clone();
                 ended.EndTurn();
                 actions.Add(new BotAction { Type = BotAction.Kind.EndTurn });
-                Consider(actions, evaluator.Evaluate(ended, me));
+                Consider(actions, evaluator.Evaluate(ended, me), PositionKey(ended));
                 actions.RemoveAt(actions.Count - 1);
 
                 foreach (BotAction attack in Attacks(state))
@@ -140,9 +145,24 @@ namespace WarcryBot
                 }
             }
 
-            if (bestWithMove != null) { best = bestWithMove; }
             best.TurnsTried = tried;
             return best;
+        }
+
+        // How many times each position recently ended one of the bot's turns (set by BotController)
+        public Dictionary<string, int> RecentPositions;
+
+        // Where every figure stands and how much health it has, and whose turn it is
+        public static string PositionKey(BotGameState state)
+        {
+            System.Text.StringBuilder key = new System.Text.StringBuilder(state.Figures.Count * 8);
+            key.Append(state.Turn).Append('|');
+            foreach (BotFigure figure in state.Figures)
+            {
+                if (figure.Removed) { continue; }
+                key.Append(figure.Index).Append(':').Append(figure.Tile).Append(':').Append(figure.Hp).Append(';');
+            }
+            return key.ToString();
         }
 
         private IEnumerable<(BotAction, BotGameState)> MovesFrom(BotGameState state)

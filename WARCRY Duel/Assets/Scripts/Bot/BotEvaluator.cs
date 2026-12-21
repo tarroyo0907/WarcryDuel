@@ -20,7 +20,10 @@ namespace WarcryBot
             public double BothSpawnsBlocked = 120; // extra when nothing can come out at all
             public double EnemyOnSpawnFactor = 2;  // an enemy on a spawn point is worse than a friend there
             public double SpawnThreatFactor = 0.75; // the opponent, about to move, can reach a free spawn point
-            public double Health = 40;             // scaled by the share of health left
+            public double Health = 100;            // for a full health bar; each point lost costs more the lower it gets
+            public double BlockerHealth = 150;     // an enemy on one of the player's spawn points, per full health bar it has left
+            public double NoMove = 60;             // ending a turn without moving when a move was possible
+            public double Repeat = 40;             // per recent time the bot ended its turn in this same position
             public double Rock = 5;
             public double TurnsToGoal = 25;        // per turn of walking saved toward the enemy goal
             public double StepToGoal = 3;          // per tile closer, to break ties within a turn
@@ -196,6 +199,12 @@ namespace WarcryBot
                 {
                     blocked++;
                     penalty += figure.Owner == player ? perSpawn : perSpawn * W.EnemyOnSpawnFactor;
+
+                    // Every hit on an enemy blocker is progress toward freeing the spawn point
+                    if (figure.Owner != player && !figure.Spawnable)
+                    {
+                        penalty += W.BlockerHealth * Math.Max(0, figure.Hp) / Math.Max(1, figure.MaxHp);
+                    }
                 }
                 else if (threatened.Contains(tile))
                 {
@@ -259,7 +268,10 @@ namespace WarcryBot
             if (figure.Spawnable) { return W.Rock; }
             if (board.NameHasInfirmary[figure.Tile]) { return 0; }
 
-            double value = W.Figure + W.Health * Math.Max(0, figure.Hp) / Math.Max(1, figure.MaxHp);
+            // Square root of the health share: a hit on a nearly knocked-out figure is worth more
+            // than the same hit on a healthy one, so chipping away adds up toward a knockout
+            double share = Math.Max(0, figure.Hp) / (double)Math.Max(1, figure.MaxHp);
+            double value = W.Figure + W.Health * Math.Sqrt(share);
             if (!board.ParentHasBench[figure.Tile]) { value += W.OnBoard; }
 
             value += W.TurnsToGoal * Math.Max(0, 6 - turnsToGoal);
