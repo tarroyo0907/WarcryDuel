@@ -59,7 +59,9 @@ namespace WarcryBot
         // move, then a fight or the end of the turn
         public BotTurnPlan BestTurn(BotGameState start)
         {
+            // The bot always moves when it can: turns with a move beat turns without one
             BotTurnPlan best = null;
+            BotTurnPlan bestWithMove = null;
             int tried = 0;
 
             void Consider(List<BotAction> actions, double score)
@@ -69,6 +71,10 @@ namespace WarcryBot
                 if (best == null || score > best.Score)
                 {
                     best = new BotTurnPlan { Actions = new List<BotAction>(actions), Score = score };
+                }
+                if (actions.Exists(a => a.Type == BotAction.Kind.Move) && (bestWithMove == null || score > bestWithMove.Score))
+                {
+                    bestWithMove = new BotTurnPlan { Actions = new List<BotAction>(actions), Score = score };
                 }
             }
 
@@ -134,6 +140,7 @@ namespace WarcryBot
                 }
             }
 
+            if (bestWithMove != null) { best = bestWithMove; }
             best.TurnsTried = tried;
             return best;
         }

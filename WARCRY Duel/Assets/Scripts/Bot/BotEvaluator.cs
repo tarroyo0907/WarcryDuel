@@ -14,6 +14,10 @@ namespace WarcryBot
             public double Win = 100000;
             public double WinNextMove = 50000;     // the player about to move can step onto the goal
             public double Figure = 100;            // a figure in play (on the board or bench)
+            public double OnBoard = 45;            // extra for being out on the board rather than on the bench
+            public double SpawnBlocked = 25;       // one of the player's spawn points is occupied...
+            public double SpawnBlockedPerBenchUnit = 15;   // ...plus this per unit waiting on the bench
+            public double BothSpawnsBlocked = 120; // extra when nothing can come out at all
             public double Health = 40;             // scaled by the share of health left
             public double Rock = 5;
             public double TurnsToGoal = 25;        // per turn of walking saved toward the enemy goal
@@ -32,6 +36,7 @@ namespace WarcryBot
         public readonly Weights W;
         private readonly BotBoard board;
         private readonly int[][] distanceToGoal;   // [player] -> walking distance from each tile to the goal that player is heading for
+        private readonly int[][] spawnPoints;      // [player] -> the board tiles that player's bench leads onto
         private const int Far = 99;
 
         public BotEvaluator(BotBoard board, Weights weights = null)
@@ -41,6 +46,22 @@ namespace WarcryBot
             distanceToGoal = new int[3][];
             distanceToGoal[1] = DistancesTo(board.Player2Goal);
             distanceToGoal[2] = DistancesTo(board.Player1Goal);
+            spawnPoints = new int[3][];
+            spawnPoints[1] = SpawnPointsOf(1);
+            spawnPoints[2] = SpawnPointsOf(2);
+        }
+
+        private int[] SpawnPointsOf(int player)
+        {
+            List<int> tiles = new List<int>();
+            foreach (int slot in board.Bench[player])
+            {
+                foreach (int next in board.Adjacent[slot])
+                {
+                    if (!board.ParentHasBench[next] && !tiles.Contains(next)) { tiles.Add(next); }
+                }
+            }
+            return tiles.ToArray();
         }
 
         public static int TargetGoal(BotBoard board, int player) { return player == 1 ? board.Player2Goal : board.Player1Goal; }
@@ -122,11 +143,33 @@ namespace WarcryBot
             for (int player = 1; player <= 2; player++)
             {
                 double sign = player == me ? 1 : -1;
+                score -= sign * SpawnPenalty(state, player);
                 if (threats[player] == 1) { score += sign * W.OneThreat; }
                 else if (threats[player] >= 2) { score += sign * W.TwoThreats; }
                 score += sign * W.Guard * Math.Min(guards[player], 2);
             }
             return score;
+        }
+
+        // Occupied spawn points keep the bench from coming out: by the player's own figures or
+        // rock, or by the opponent's. Worse the more units are waiting on the bench.
+        private double SpawnPenalty(BotGameState state, int player)
+        {
+            int benchUnits = 0;
+            bool[] occupied = new bool[board.TileCount];
+            foreach (BotFigure figure in state.Figures)
+            {
+                if (figure.Removed || figure.Tile < 0) { continue; }
+                occupied[figure.Tile] = true;
+                if (figure.Owner == player && board.ParentHasBench[figure.Tile] && !board.NameHasInfirmary[figure.Tile]) { benchUnits++; }
+            }
+
+            int blocked = 0;
+            foreach (int tile in spawnPoints[player]) { if (occupied[tile]) { blocked++; } }
+
+            double penalty = blocked * (W.SpawnBlocked + W.SpawnBlockedPerBenchUnit * benchUnits);
+            if (blocked > 0 && blocked == spawnPoints[player].Length) { penalty += W.BothSpawnsBlocked; }
+            return penalty;
         }
 
         private bool CanWinNow(BotGameState state, int player)
@@ -181,6 +224,7 @@ namespace WarcryBot
             if (board.NameHasInfirmary[figure.Tile]) { return 0; }
 
             double value = W.Figure + W.Health * Math.Max(0, figure.Hp) / Math.Max(1, figure.MaxHp);
+            if (!board.ParentHasBench[figure.Tile]) { value += W.OnBoard; }
 
             value += W.TurnsToGoal * Math.Max(0, 6 - turnsToGoal);
             int distance = DistanceToGoal(figure);
