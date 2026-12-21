@@ -1,0 +1,105 @@
+using System;
+using System.Collections.Generic;
+
+// Rules shared by the real game and the bot's model of it (Assets/Scripts/Bot), so each one
+// lives in one place. Plain calculations only: no Unity objects, no networking, no timing.
+public static class GameRules
+{
+    #region Damage
+    // MoveManager: Attack Up multiplies the attack a move uses
+    public static int AttackWithBuffs(int attackStat, bool hasAttackUp)
+    {
+        return hasAttackUp ? (int)(attackStat * 1.5) : attackStat;
+    }
+
+    // Figurine.TakeEffect: Defense Up adds half the base defense (rounded up), Defense Down takes it away
+    public static int Defense(int defenseStat, bool hasDefenseUp, bool hasDefenseDown)
+    {
+        int defense = defenseStat;
+        if (hasDefenseUp) { defense += (int)Math.Ceiling(defenseStat * 0.5); }
+        if (hasDefenseDown) { defense -= (int)Math.Ceiling(defenseStat * 0.5); }
+        return defense;
+    }
+
+    // Any hit that gets through does at least 1 damage
+    public static int FinalDamage(int incomingDamage, int defense)
+    {
+        return incomingDamage > 0 ? Math.Max(1, incomingDamage - defense) : 0;
+    }
+    #endregion
+
+    #region Status effects
+    public const int BurnDamage = 2;
+
+    public static int BleedDamage(int totalHealth) { return (int)(totalHealth * 0.1); }
+
+    // Decay knocks the figure out on the tick that takes its last stack
+    public static bool DecayKnocksOut(int decayStacks) { return decayStacks - 1 == 0; }
+
+    // A unit leaving the infirmary gets Wait 2. The tick at the start of its owner's next turn
+    // takes it to 1, which blocks movement for that whole turn; the tick after removes it.
+    // Giving it during the owner's own turn doesn't block the rest of that turn.
+    public const int WaitStacksOnLeavingInfirmary = 2;
+
+    public static bool WaitBlocksMovement(int waitStacks) { return waitStacks == 1; }
+
+    public static bool WaitBlocksMovement(Dictionary<FigurineEffect.StatusEffects, int> debuffs)
+    {
+        return debuffs != null && debuffs.TryGetValue(FigurineEffect.StatusEffects.Wait, out int stacks) && WaitBlocksMovement(stacks);
+    }
+    #endregion
+
+    #region Fights
+    // The moves a figure can pick in a fight: off cooldown, not Passive or External, and
+    // Deceptive Energy only with Lifesteal stacks to spend
+    public static bool CanUseInFight(FigurineMove.moveTypes moveType, string moveName, int cooldown, int lifestealStacks)
+    {
+        if (cooldown > 0 || moveType == FigurineMove.moveTypes.Passive || moveType == FigurineMove.moveTypes.External) { return false; }
+        if (moveName == "Deceptive Energy" && lifestealStacks <= 0) { return false; }
+        return true;
+    }
+    #endregion
+
+    #region Board
+    // Figurine.GetPossiblePositions: the tiles reachable at each step (index 0 is one step
+    // away), never through or onto an occupied tile. Null if the figure can't move at all.
+    // A tile only skips ones already found at the step before, so it can appear at more than one step.
+    public static List<T>[] ReachableTiles<T>(T start, int movementPoints, Func<T, IEnumerable<T>> neighbours, Func<T, bool> isOccupied)
+    {
+        if (movementPoints <= 0) { return null; }
+
+        List<T>[] levels = new List<T>[movementPoints];
+        for (int i = 0; i < levels.Length; i++) { levels[i] = new List<T>(); }
+
+        foreach (T tile in neighbours(start))
+        {
+            if (!isOccupied(tile)) { levels[0].Add(tile); }
+        }
+        if (levels[0].Count == 0) { return null; }
+
+        for (int i = 0; i < movementPoints - 1; i++)
+        {
+            foreach (T tile in levels[i])
+            {
+                foreach (T child in neighbours(tile))
+                {
+                    if (!levels[i].Contains(child) && !isOccupied(child)) { levels[i + 1].Add(child); }
+                }
+            }
+        }
+        return levels;
+    }
+
+    // SectionManager.SendToInfirmary: a knocked-out figure goes in the bench's last slot. Looking
+    // from that slot down, the first empty one is where the shuffle starts: every unit above it
+    // moves down one. Returns that slot, or -1 if there's no room.
+    public static int InfirmaryShuffleStart(int benchCount, Func<int, bool> isSlotOccupied)
+    {
+        for (int slot = benchCount - 1; slot > 0; slot--)
+        {
+            if (!isSlotOccupied(slot)) { return slot; }
+        }
+        return -1;
+    }
+    #endregion
+}

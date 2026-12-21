@@ -6,11 +6,9 @@ namespace WarcryBot
     public sealed class BotBoard
     {
         public readonly string[] Names;
-        public readonly int[] NameKey;              // tiles with the same name share a key
         public readonly int[][] Adjacent;           // Tile.AccessibleTiles, in order
-        public readonly bool[] NameHasBench;        // the attack check: a bench slot's name contains "Bench"
         public readonly bool[] NameHasInfirmary;    // the selection check
-        public readonly bool[] ParentHasBench;      // the External Move check: bench slots and the infirmary
+        public readonly bool[] ParentHasBench;      // bench slots and the infirmary: no attacks or External Moves from here
         public readonly int[][] Bench;              // [player 1 or 2] -> its bench's 8 children in order
         public readonly int Player1Goal, Player2Goal;
 
@@ -22,21 +20,11 @@ namespace WarcryBot
             Adjacent = adjacent;
             Bench = new int[][] { null, player1Bench, player2Bench };
 
-            NameKey = new int[names.Length];
-            NameHasBench = new bool[names.Length];
             NameHasInfirmary = new bool[names.Length];
             ParentHasBench = new bool[names.Length];
-            Dictionary<string, int> keys = new Dictionary<string, int>();
             Player1Goal = Player2Goal = -1;
             for (int i = 0; i < names.Length; i++)
             {
-                if (!keys.TryGetValue(names[i], out int key))
-                {
-                    key = keys.Count;
-                    keys[names[i]] = key;
-                }
-                NameKey[i] = key;
-                NameHasBench[i] = names[i].Contains("Bench");
                 NameHasInfirmary[i] = names[i].Contains("Infirmary");
                 ParentHasBench[i] = parentNames[i] != null && parentNames[i].Contains("Bench");
                 if (names[i] == "PlayerOneGoalSpace") { Player1Goal = i; }

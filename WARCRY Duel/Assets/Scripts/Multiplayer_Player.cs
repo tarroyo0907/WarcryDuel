@@ -248,7 +248,7 @@ public class Multiplayer_Player : NetworkBehaviour
             {
                 try
                 {
-                    if (selectedFigurine.Team != playerTeam || selectedFigurine.debuffs.ContainsKey(FigurineEffect.StatusEffects.Wait))
+                    if (selectedFigurine.Team != playerTeam || selectedFigurine.IsWaiting)
                     {
                         return false;
                     }
@@ -453,7 +453,7 @@ public class Multiplayer_Player : NetworkBehaviour
                     !selectedFigurine.CurrentSpacePos.name.Contains("Infirmary"))
                 {
                     // Checks if the player can still move this turn
-                    if (Multiplayer_GameManager.Instance.MovementTurns >= 1 && !selectedFigurine.debuffs.ContainsKey(FigurineEffect.StatusEffects.Wait))
+                    if (Multiplayer_GameManager.Instance.MovementTurns >= 1 && !selectedFigurine.IsWaiting)
                     {
                         IsHighlightingPositions = true;
                         selectedFigurine.GetPossiblePositions();
@@ -528,8 +528,9 @@ public class Multiplayer_Player : NetworkBehaviour
                 // Checks if it is a possible target to your selected figurine
                 if (selectedFigurine.PossibleTargets.Contains(enemyFigure.gameObject))
                 {
-                    // Returns False if the figurine is attacking from a bench
-                    if (selectedFigurine.CurrentSpacePos.name.Contains("Bench"))
+                    // Returns False if the figurine is attacking from a bench or the infirmary
+                    // (both sit under a "Player N Bench" object; the infirmary's own name has no "Bench")
+                    if (selectedFigurine.CurrentSpacePos.transform.parent.name.Contains("Bench"))
                     {
                         return false;
                     }
@@ -640,6 +641,9 @@ public class Multiplayer_Player : NetworkBehaviour
 
     private void ClearMoveEffect(Multiplayer_Player player)
     {
+        // The server removes each effect from its own player's queue in
+        // Multiplayer_GameManager.InitiatingMoveEffects; this only tidies the clients' copies
+        if (IsServer) { return; }
         moveEffects.Remove(Multiplayer_GameManager.Instance.activeMoveEffect);
         Debug.Log("Move Effect Count : " + moveEffects.Count);
     }

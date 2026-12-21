@@ -90,91 +90,69 @@ public class SectionManager : NetworkBehaviour
     /// <param name="figurine"> Figurine to send to Infirmary.</param>
     IEnumerator SendToInfirmary(Figurine figurine)
     {
-        int FigureBenchCount = 8;
+        const int FigureBenchCount = 8;
         figurine.currentHealth = figurine.totalHealth;
         figurine.healthBar.value = figurine.currentHealth;
         UpdateFigureHPClientRpc(figurine.name);
         figurine.isDefeated = false;
 
         // Grabs the bench that the figure will be moved to
-        GameObject figureBench = null;
-        if (figurine.Team == "Player 1")
-        {
-            figureBench = GameObject.Find("Player 1 Bench");
-        }
-        else if (figurine.Team == "Player 2")
-        {
-            figureBench = GameObject.Find("Player 2 Bench");
-        }
+        GameObject figureBench = GameObject.Find(figurine.Team == "Player 1" ? "Player 1 Bench" : "Player 2 Bench");
+        if (figureBench == null) { yield break; }
 
-        // Grabs a list of all the figures on the same team
-        GameObject[] tempPlayerFigures = GameObject.FindGameObjectsWithTag("Figurine");
-        List<GameObject> playerFigures = new List<GameObject>();
-        foreach (GameObject figure in tempPlayerFigures)
+        // Grabs a list of all the other figures on the same team
+        List<Figurine> playerFigures = new List<Figurine>();
+        foreach (GameObject figure in GameObject.FindGameObjectsWithTag("Figurine"))
         {
-            if (figure.GetComponent<Figurine>().Team == figurine.Team && figure != figurine)
-            {
-                playerFigures.Add(figure);
-            }
+            Figurine other = figure.GetComponent<Figurine>();
+            if (other != null && other.Team == figurine.Team && other != figurine) { playerFigures.Add(other); }
         }
 
-        // Iterates through each spot in the bench starting from the infirmary
-        for (int i = FigureBenchCount - 1; i > 0 ; i--)
+        Figurine UnitAt(int slot)
         {
-            // Checks if there is a unit occupying the bench spot
-            bool unitAtSection = false;
-            foreach (GameObject figure in playerFigures)
+            GameObject slotObject = figureBench.transform.GetChild(slot).gameObject;
+            foreach (Figurine other in playerFigures)
             {
-                if (figure.GetComponent<Figurine>().CurrentSpacePos == figureBench.transform.GetChild(i).gameObject)
-                {
-                    unitAtSection = true;
-                    break;
-                }
+                if (other.CurrentSpacePos == slotObject) { return other; }
             }
-
-            // If there is a unit at the section, iterate again
-            if (unitAtSection)
-            {
-                continue;
-            }
-
-            // Once there is an empty spot found, goes in reverse starting at that spot
-            for (int a = i + 1; a < FigureBenchCount; a++)
-            {
-                Figurine unitFigure = null;
-                foreach (GameObject figure in playerFigures)
-                {
-                    if (figure.GetComponent<Figurine>().CurrentSpacePos == figureBench.transform.GetChild(a).gameObject)
-                    {
-                        unitFigure = figure.GetComponent<Figurine>();
-                        break;
-                    }
-                }
-
-                Tile _startingTile = unitFigure.CurrentSpacePos.GetComponent<Tile>();
-                Tile _endingTile = figureBench.transform.GetChild(a - 1).gameObject.GetComponent<Tile>();
-
-                // Check if the unit is getting out of the infirmary
-                if (_startingTile.name == "Infirmary")
-                {
-                    // The Unit has left the infirmary
-                    unitFigure.debuffs.Add(FigurineEffect.StatusEffects.Wait, 1);
-                }
-
-                StartCoroutine(unitFigure.MoveFigure(_startingTile, _endingTile, 3f));
-                i++;
-
-                // Waits before continuing
-                yield return new WaitForSeconds(1f);
-            }
-
-            Tile startingTile = figurine.CurrentSpacePos.GetComponent<Tile>();
-            Tile endingTile = figureBench.transform.GetChild(FigureBenchCount - 1).gameObject.GetComponent<Tile>();
-
-            StartCoroutine(figurine.MoveFigure(startingTile, endingTile, 3f));
-            break;
+            return null;
         }
-        
+
+        int emptySlot = GameRules.InfirmaryShuffleStart(FigureBenchCount, slot => UnitAt(slot) != null);
+        if (emptySlot < 0) { yield break; }
+
+        // Plans the whole shuffle now and records every new position straight away, so a second
+        // figure knocked out in the same flush sees this one's result, and the Wait debuff is
+        // in place before the turn changes. Only the animations play out over time.
+        List<(Figurine unit, Tile from, Tile to)> shuffle = new List<(Figurine, Tile, Tile)>();
+        for (int slot = emptySlot + 1; slot < FigureBenchCount; slot++)
+        {
+            Figurine unitFigure = UnitAt(slot);
+            if (unitFigure == null) { continue; }
+            Tile from = figureBench.transform.GetChild(slot).GetComponent<Tile>();
+            Tile to = figureBench.transform.GetChild(slot - 1).GetComponent<Tile>();
+            shuffle.Add((unitFigure, from, to));
+        }
+        foreach ((Figurine unit, Tile from, Tile to) move in shuffle)
+        {
+            // The unit leaving the infirmary sits out its owner's next turn
+            if (move.from.name == "Infirmary")
+            {
+                move.unit.debuffs[FigurineEffect.StatusEffects.Wait] = GameRules.WaitStacksOnLeavingInfirmary;
+            }
+            move.unit.CurrentSpacePos = move.to.gameObject;
+        }
+
+        Tile startingTile = figurine.CurrentSpacePos.GetComponent<Tile>();
+        Tile endingTile = figureBench.transform.GetChild(FigureBenchCount - 1).GetComponent<Tile>();
+        figurine.CurrentSpacePos = endingTile.gameObject;
+
+        foreach ((Figurine unit, Tile from, Tile to) move in shuffle)
+        {
+            StartCoroutine(move.unit.MoveFigure(move.from, move.to, 3f));
+            yield return new WaitForSeconds(1f);
+        }
+        StartCoroutine(figurine.MoveFigure(startingTile, endingTile, 3f));
     }
 
     [ClientRpc]

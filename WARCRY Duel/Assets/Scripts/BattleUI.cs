@@ -260,6 +260,12 @@ public class BattleUI : NetworkBehaviour
                 moveOverlayArray[i].SetActive(true);
                 moveOverlayTextArray[i].text = currentBattleFigure.moveCooldowns[moveArray[i]].ToString();
             }
+            else if (moveArray[i].moveType == FigurineMove.moveTypes.Action && !currentBattleFigure.CanUseInFight(moveArray[i]))
+            {
+                // Off cooldown but not usable yet, e.g. Deceptive Energy with no Lifesteal stacks
+                moveOverlayArray[i].SetActive(true);
+                moveOverlayTextArray[i].text = "";
+            }
             else
             {
                 moveOverlayArray[i].SetActive(false);
@@ -337,8 +343,8 @@ public class BattleUI : NetworkBehaviour
             return;
         }
 
-        // Check if the move is on cooldown
-        if (player.playerBattleFigure.moveCooldowns[move] > 0 || move.moveType == FigurineMove.moveTypes.Passive || move.moveType == FigurineMove.moveTypes.External)
+        // Off cooldown, not Passive or External, and so on (GameRules.CanUseInFight)
+        if (!player.playerBattleFigure.CanUseInFight(move))
         {
             return;
         }

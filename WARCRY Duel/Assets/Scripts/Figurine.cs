@@ -170,10 +170,11 @@ public class Figurine : NetworkBehaviour
     [ServerRpc(RequireOwnership = false)]
     private void InflictStatusEffectServerRpc(ServerRpcParams serverRpcParams = default)
     {
+        // Loops over copies: a tick can remove its effect, which would make an index-based
+        // loop skip the effect after it
         // Inflicts all Buffs
-        for (int i = 0; i < buffs.Keys.Count; i++)
+        foreach (FigurineEffect.StatusEffects statusEffect in buffs.Keys.ToList())
         {
-            FigurineEffect.StatusEffects statusEffect = buffs.ElementAt(i).Key;
 
             // Inflict Status Effect On Server
             StartCoroutine(InflictBuffCoroutine((int)statusEffect));
@@ -183,9 +184,8 @@ public class Figurine : NetworkBehaviour
         }
 
         // Inflicts All Debuffs
-        for (int i = 0; i < debuffs.Keys.Count; i++)
+        foreach (FigurineEffect.StatusEffects statusEffect in debuffs.Keys.ToList())
         {
-            FigurineEffect.StatusEffects statusEffect = debuffs.ElementAt(i).Key;
 
             // Inflict Status Effect On Server
             StartCoroutine(InflictDebuffCoroutine((int)statusEffect));
@@ -257,7 +257,7 @@ public class Figurine : NetworkBehaviour
         {
             case FigurineEffect.StatusEffects.Bleed:
                 // Take Bleed Damage
-                currentHealth -= (int)(totalHealth * 0.1);
+                currentHealth -= GameRules.BleedDamage(totalHealth);
                 healthBar.value = currentHealth;
                 break;
 
@@ -266,12 +266,12 @@ public class Figurine : NetworkBehaviour
 
             case FigurineEffect.StatusEffects.Burn:
                 // Take Burn Damage
-                currentHealth -= 2;
+                currentHealth -= GameRules.BurnDamage;
                 healthBar.value = currentHealth;
                 break;
             case FigurineEffect.StatusEffects.Decay:
                 // Going to Decay
-                if (debuffs[statusEffect] - 1 == 0)
+                if (GameRules.DecayKnocksOut(debuffs[statusEffect]))
                 {
                     currentHealth = 0;
                 }
@@ -312,26 +312,6 @@ public class Figurine : NetworkBehaviour
     public void TakeEffect()
     {
 
-        // Check for Passive Conditions
-        #region Passive Ability Conditions
-        FigurineMove[] moveArray = new FigurineMove[3] { move1, move2, move3 };
-        foreach (FigurineMove move in moveArray)
-        {
-            if (move.moveType == FigurineMove.moveTypes.Passive)
-            {
-                switch (move.moveName)
-                {
-                    case "Enduring Defense":
-                        // Reduces Incoming Damage by 10% rounded up.
-                        incomingEffect.IncomingDamage = (int)(incomingEffect.IncomingDamage * 0.9f);
-                        break;
-                    default:
-                        break;
-                }
-            }
-        }
-        #endregion
-
         // Check for Status Effects
         #region Status Effect Conditions
         if (buffs.ContainsKey(FigurineEffect.StatusEffects.Stealth))
@@ -342,16 +322,9 @@ public class Figurine : NetworkBehaviour
             }
         }
 
-        int figurineDefense = defenseStat;
-        if (buffs.ContainsKey(FigurineEffect.StatusEffects.DefenseUp))
-        {
-            figurineDefense = figurineDefense + (int) Math.Ceiling(defenseStat * 0.5);
-        }
-
-        if (debuffs.ContainsKey(FigurineEffect.StatusEffects.DefenseDown))
-        {
-            figurineDefense = figurineDefense - (int) Math.Ceiling(defenseStat * 0.5);
-        }
+        int figurineDefense = GameRules.Defense(defenseStat,
+            buffs.ContainsKey(FigurineEffect.StatusEffects.DefenseUp),
+            debuffs.ContainsKey(FigurineEffect.StatusEffects.DefenseDown));
         #endregion
 
         // If the figure blocks all incoming damage, set incoming damage to 0
@@ -368,14 +341,8 @@ public class Figurine : NetworkBehaviour
         }
 
         // Reduces current health by the specified damage
-        int incDmg = incomingEffect.IncomingDamage;
-        int figDef = figurineDefense;
-        int finalDamage = 0;
-        if (incDmg > 0)
-        {
-            finalDamage = Math.Max(1, incDmg - figDef);
-        }
-        
+        int finalDamage = GameRules.FinalDamage(incomingEffect.IncomingDamage, figurineDefense);
+
         currentHealth -= finalDamage;
         healthBar.value = currentHealth;
         if (incomingEffect.IncomingDamage != 0)
@@ -589,103 +556,28 @@ public class Figurine : NetworkBehaviour
 
     public List<Tile>[] GetPossiblePositions()
     {
-        if (movementPoints == 0)
+        Tile parentTile = currentSpacePos != null ? currentSpacePos.GetComponent<Tile>() : null;
+        if (parentTile == null)
         {
+            Debug.Log($"Couldn't grab the Tile Component of {currentSpacePos?.name}");
+            possiblePositions = null;
             return null;
         }
 
-        // Sets the size of the array to the number of movement points
-        possiblePositions = new List<Tile>[movementPoints];
-
-        // Creates an empty list for each index of Possible Positions
-        for (int i = 0; i < possiblePositions.Length; i++)
-        {
-            possiblePositions[i] = new List<Tile>();
-        }
-
-        // Assigns the first index of Possible Positions to the tiles that connect to the figure's current spot
-        Tile parentTile = null;
-        try
-        {
-            parentTile = currentSpacePos.GetComponent<Tile>();
-        }
-        catch (System.Exception)
-        {
-            Debug.Log($"Couldn't grab the Tile Component of {currentSpacePos.name}");
-        }
-
-        // Grabs all the figurines on the board
+        // Compares the tile objects themselves: the two benches reuse slot names, so comparing
+        // names would let a figure on one bench block the other bench's slot
         GameObject[] Figurines = GameObject.FindGameObjectsWithTag("Figurine");
-
-        // Checks each accessible tile connecting to the parent tile
-        int accessibleTileCount = 0;
-        foreach (Tile accessibileTile in parentTile.AccessibleTiles)
+        bool IsOccupied(Tile tile)
         {
-            bool IsAccessibleTile = true;
             foreach (GameObject figure in Figurines)
             {
-                // Check if any figurine is standing on top of an accessible tile
-                if (figure.GetComponent<Figurine>().CurrentSpacePos.name == accessibileTile.name)
-                {
-                    // Sets the tile's accessibility to false
-                    IsAccessibleTile = false;
-                    break;
-                }
+                if (figure.GetComponent<Figurine>().CurrentSpacePos == tile.gameObject) { return true; }
             }
-
-            // If it truly is an Accessible Tile, append it
-            if (IsAccessibleTile)
-            {
-                possiblePositions[0].Add(accessibileTile);
-                accessibleTileCount++;
-            }
+            return false;
         }
 
-        // If there are no accessible tiles, return null
-        if (accessibleTileCount == 0)
-        {
-            return null;
-        }
-
-
-        // Depending on the movement points, keeps adding to the list of possible positions
-        // Each Index represents the depth
-        for (int i = 0; i < movementPoints - 1; i++)
-        {
-            foreach (Tile accessibleTile in possiblePositions[i])
-            {
-                foreach (Tile childTile in accessibleTile.AccessibleTiles)
-                {
-                    // Adds the tile only if the previous index doesn't contain it
-                    if (!possiblePositions[i].Contains(childTile))
-                    {
-                        bool IsAccessibleTile = true;
-                        foreach (GameObject figure in Figurines)
-                        {
-
-                            // Check if any figurine is standing on top of an accessible tile
-                            if (figure.GetComponent<Figurine>().CurrentSpacePos.name == childTile.name)
-                            {
-                                // Sets the tile's accessibility to false
-                                IsAccessibleTile = false;
-                                break;
-                            }
-                        }
-
-                        // If it truly is an Accessible Tile, append it
-                        if (IsAccessibleTile)
-                        {
-                            possiblePositions[i + 1].Add(childTile);
-                        }
-
-                    }
-                }
-            }
-        }
-
-
+        possiblePositions = GameRules.ReachableTiles(parentTile, movementPoints, tile => tile.AccessibleTiles, IsOccupied);
         return possiblePositions;
-
     }
 
     public List<GameObject> GetPossibleTargets()
@@ -714,7 +606,7 @@ public class Figurine : NetworkBehaviour
                 // Checks if the figure is an enemy
                 if (figure.GetComponent<Figurine>().team != this.team)
                 {
-                    if (figure.GetComponent<Figurine>().CurrentSpacePos.name == possibleTargetTile.name)
+                    if (figure.GetComponent<Figurine>().CurrentSpacePos == possibleTargetTile.gameObject)
                     {
                         if (figure.GetComponent<Figurine>().isDefeated == false)
                         {
@@ -816,6 +708,17 @@ public class Figurine : NetworkBehaviour
     }
 
     #region Helper Methods
+    // Whether this figure may pick the move in a fight (GameRules.CanUseInFight)
+    public bool CanUseInFight(FigurineMove move)
+    {
+        if (move == null || moveCooldowns == null || !moveCooldowns.TryGetValue(move, out int cooldown)) { return false; }
+        return GameRules.CanUseInFight(move.moveType, move.moveName, cooldown,
+            buffs.GetValueOrDefault(FigurineEffect.StatusEffects.Lifesteal));
+    }
+
+    // Whether a Wait debuff stops this figure moving right now
+    public bool IsWaiting { get { return GameRules.WaitBlocksMovement(debuffs); } }
+
     public void StoreOriginalAlignment()
     {
         // Stores its original alignment for later reference

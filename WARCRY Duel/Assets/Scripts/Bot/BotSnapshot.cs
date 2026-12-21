@@ -208,6 +208,12 @@ namespace WarcryBot
             {
                 botMove = new BotMove(move.moveName, move.moveType, move.moveCooldown);
                 moveCache[move] = botMove;
+
+                // A move the model has no rules for would act like the Empty Move in its predictions
+                if (botMove.Id == MoveId.Unknown)
+                {
+                    Debug.LogWarning($"The bot's model doesn't know the move \"{move.moveName}\": add it to WarcryBot.MoveId and BotGameState.StartMove (or UseExternal)");
+                }
             }
             return botMove;
         }

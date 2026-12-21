@@ -81,7 +81,7 @@ public class BotController : MonoBehaviour
         List<(Figurine figure, Tile tile)> moves = new List<(Figurine, Tile)>();
         foreach (Figurine figure in BotFigures())
         {
-            if (figure.debuffs.ContainsKey(FigurineEffect.StatusEffects.Wait)) { continue; }
+            if (figure.IsWaiting) { continue; }
 
             List<Tile>[] reachable = figure.GetPossiblePositions();
             if (reachable == null) { continue; }
@@ -170,8 +170,7 @@ public class BotController : MonoBehaviour
         for (int i = 0; i < moves.Length; i++)
         {
             FigurineMove move = moves[i];
-            if (move != null && figure.moveCooldowns.ContainsKey(move) && figure.moveCooldowns[move] == 0 &&
-                move.moveType != FigurineMove.moveTypes.Passive && move.moveType != FigurineMove.moveTypes.External)
+            if (figure.CanUseInFight(move))
             {
                 usable.Add(MoveButtons[i]);
             }

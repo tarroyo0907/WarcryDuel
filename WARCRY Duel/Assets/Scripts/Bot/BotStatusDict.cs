@@ -1,8 +1,7 @@
 namespace WarcryBot
 {
     // An int-to-int map that keeps the same entry order as the Dictionary<StatusEffects, int>
-    // the game uses. The rules depend on that order: status effects tick in it, and the tick loop
-    // skips the entry right after one that runs out. Like Dictionary, a removed entry's slot goes
+    // the game uses, so the model lists and ticks effects in the same order as the game. Like Dictionary, a removed entry's slot goes
     // on a free list, and the next new key takes the most recently freed slot.
     public sealed class StatusDict
     {

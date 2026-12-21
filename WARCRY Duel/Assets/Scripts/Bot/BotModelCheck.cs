@@ -197,7 +197,7 @@ namespace WarcryBot
             foreach (BotFigure figure in state.Figures)
             {
                 if (figure.Removed || figure.Owner != state.Turn) { continue; }
-                if (state.Board.NameHasInfirmary[figure.Tile] || figure.HasDebuff(FigurineEffect.StatusEffects.Wait)) { continue; }
+                if (state.Board.NameHasInfirmary[figure.Tile] || BotGameState.IsWaiting(figure)) { continue; }
 
                 List<int> modelTiles = state.PossiblePositions(figure);
                 CheckLegalMoves(state, figure, modelTiles);

@@ -68,15 +68,9 @@ public class MoveManager : NetworkBehaviour
 
     IEnumerator UseMoveCoroutine(FigurineMove move, Figurine playerFigurine, Figurine enemyFigurine)
     {
-        int playerFigurineAttack = playerFigurine.attackStat;
-        int enemyFigurineAttack = playerFigurine.attackStat;
-
-        // Run calculations for all fights
-        if (playerFigurine.buffs.ContainsKey(FigurineEffect.StatusEffects.AttackUp))
-        {
-            Debug.Log("Increased Attack from Attack Up Buff!");
-            playerFigurineAttack = (int) (playerFigurineAttack * 1.5);
-        }
+        int playerFigurineAttack = GameRules.AttackWithBuffs(playerFigurine.attackStat,
+            playerFigurine.buffs.ContainsKey(FigurineEffect.StatusEffects.AttackUp));
+        int enemyFigurineAttack = enemyFigurine.attackStat;
 
         object[] parameters = new object[4] { playerFigurine, enemyFigurine, playerFigurineAttack, enemyFigurineAttack };
         string coroutineName = move.moveName.Replace(" ", "");
@@ -247,7 +241,9 @@ public class MoveManager : NetworkBehaviour
         Figurine enemyFigurine = (Figurine)parameters[1];
         int playerFigurineAttack = (int)parameters[2];
 
-        int lifestealStacks = playerFigurine.buffs[FigurineEffect.StatusEffects.Lifesteal];
+        // BattleUI only allows this with Lifesteal stacks (GameRules.CanUseInFight); the
+        // default keeps a stray call from throwing and leaving the fight unfinished
+        int lifestealStacks = playerFigurine.buffs.GetValueOrDefault(FigurineEffect.StatusEffects.Lifesteal);
         enemyFigurine.incomingEffect.IncomingDamage += ((int)(playerFigurineAttack * 1.0)) * lifestealStacks;
         playerFigurine.incomingEffect.SelfBuffsToRemove.Add(FigurineEffect.StatusEffects.Lifesteal, lifestealStacks);
         yield return new WaitForSeconds(MoveDelay);

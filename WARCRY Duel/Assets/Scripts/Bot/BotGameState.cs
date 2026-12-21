@@ -33,14 +33,6 @@ namespace WarcryBot
 
         public bool IsOver { get { return Winner != 0; } }
 
-        // Figures the last flush sent to the infirmary only after shuffling the bench, with the
-        // board tile they still show for the first second or so (see ResolveMoveEffects)
-        private Dictionary<int, int> lateToInfirmary;
-
-        // During a fight, Wait debuffs the bench shuffle adds more than waitDeferSeconds after it
-        // starts: the shuffle moves one unit a second, so those land after the next turn begins
-        private List<int> deferredWaits;
-        private int waitDeferSeconds;
 
         public static int Other(int player) { return player == 1 ? 2 : 1; }
 
@@ -55,14 +47,11 @@ namespace WarcryBot
         }
 
         #region Queries
-        // Is any figure on a tile with this tile's name? The game compares names, and the
-        // benches reuse slot names, so a figure on one bench can block the other's slot.
-        public bool IsOccupiedByName(int tile)
+        public bool IsOccupied(int tile)
         {
-            int key = Board.NameKey[tile];
             foreach (BotFigure figure in Figures)
             {
-                if (!figure.Removed && Board.NameKey[figure.Tile] == key) { return true; }
+                if (!figure.Removed && figure.Tile == tile) { return true; }
             }
             return false;
         }
@@ -70,29 +59,8 @@ namespace WarcryBot
         // Figurine.GetPossiblePositions: the tiles reachable at each step, or null
         public List<int>[] PossiblePositionLevels(BotFigure figure)
         {
-            if (figure.Mp == 0 || figure.Removed) { return null; }
-
-            List<int>[] levels = new List<int>[figure.Mp];
-            for (int i = 0; i < levels.Length; i++) { levels[i] = new List<int>(); }
-
-            foreach (int tile in Board.Adjacent[figure.Tile])
-            {
-                if (!IsOccupiedByName(tile)) { levels[0].Add(tile); }
-            }
-            if (levels[0].Count == 0) { return null; }
-
-            // Only checks the previous step, so a tile can show up at more than one step
-            for (int i = 0; i < figure.Mp - 1; i++)
-            {
-                foreach (int tile in levels[i])
-                {
-                    foreach (int child in Board.Adjacent[tile])
-                    {
-                        if (!levels[i].Contains(child) && !IsOccupiedByName(child)) { levels[i + 1].Add(child); }
-                    }
-                }
-            }
-            return levels;
+            if (figure.Removed) { return null; }
+            return GameRules.ReachableTiles(figure.Tile, figure.Mp, tile => Board.Adjacent[tile], IsOccupied);
         }
 
         // Every tile the figure could move to, once each
@@ -111,18 +79,17 @@ namespace WarcryBot
             return result;
         }
 
-        // Figurine.GetPossibleTargets: enemies on the figure's neighbouring tiles, matched by name
+        // Figurine.GetPossibleTargets: enemies on the figure's neighbouring tiles
         public List<BotFigure> Targets(BotFigure figure)
         {
             List<BotFigure> targets = new List<BotFigure>();
             if (figure.Removed) { return targets; }
             foreach (int tile in Board.Adjacent[figure.Tile])
             {
-                int key = Board.NameKey[tile];
                 foreach (BotFigure other in Figures)
                 {
                     if (other.Removed || other.Owner == figure.Owner || other.Defeated) { continue; }
-                    if (Board.NameKey[other.Tile] == key) { targets.Add(other); }
+                    if (other.Tile == tile) { targets.Add(other); }
                 }
             }
             return targets;
@@ -136,9 +103,7 @@ namespace WarcryBot
             {
                 BotMove move = figure.Moves[slot];
                 if (move == null) { continue; }
-                if (figure.GetCooldown(slot) > 0 || move.Type == FigurineMove.moveTypes.Passive ||
-                    move.Type == FigurineMove.moveTypes.External) { continue; }
-                slots.Add(slot);
+                if (GameRules.CanUseInFight(move.Type, move.Name, figure.GetCooldown(slot), figure.Buffs.Get((int)SE.Lifesteal))) { slots.Add(slot); }
             }
             return slots;
         }
@@ -158,8 +123,13 @@ namespace WarcryBot
         public bool CanMove(BotFigure figure, int tile)
         {
             if (IsOver || figure.Removed || figure.Owner != Turn || MovementTurns < 1) { return false; }
-            if (Board.NameHasInfirmary[figure.Tile] || figure.HasDebuff(SE.Wait)) { return false; }
+            if (Board.NameHasInfirmary[figure.Tile] || IsWaiting(figure)) { return false; }
             return PossiblePositions(figure).Contains(tile);
+        }
+
+        public static bool IsWaiting(BotFigure figure)
+        {
+            return figure.HasDebuff(SE.Wait) && GameRules.WaitBlocksMovement(figure.Debuffs.Get((int)SE.Wait));
         }
 
         public bool Move(BotFigure figure, int tile)
@@ -207,17 +177,12 @@ namespace WarcryBot
             PendingDefeated.Add(figure.Index);
         }
 
-        // SectionManager.SendUnitsToInfirmary. Each figure's SendToInfirmary is a coroutine that
-        // reads positions in the same frame, before any of them has moved anything, so they all
-        // work from the positions at the start of the flush.
+        // SectionManager.SendUnitsToInfirmary, one figure after another
         private void SendUnitsToInfirmary()
         {
             if (PendingDefeated.Count == 0) { return; }
             List<int> pending = new List<int>(PendingDefeated);
             PendingDefeated.Clear();
-
-            int[] startTiles = new int[Figures.Count];
-            for (int i = 0; i < Figures.Count; i++) { startTiles[i] = Figures[i].Tile; }
 
             List<int> done = new List<int>();
             foreach (int index in pending)
@@ -232,54 +197,42 @@ namespace WarcryBot
                     figure.Tile = -1;
                     continue;
                 }
-                int boardTile = figure.Tile;
-                if (SendToInfirmary(figure, startTiles) && lateToInfirmary != null) { lateToInfirmary[index] = boardTile; }
+                SendToInfirmary(figure);
             }
         }
 
-        // SectionManager.SendToInfirmary: refill HP, shuffle the bench toward the free slot, and
-        // put the figure in the last slot. A unit that leaves "Infirmary" gets Wait 1.
-        // Returns whether the bench had to shuffle first, which delays the figure's own move.
-        private bool SendToInfirmary(BotFigure figure, int[] startTiles)
+        // SectionManager.SendToInfirmary: refill HP, shuffle the bench down toward the first free
+        // slot, and put the figure in the last slot. The unit leaving "Infirmary" gets Wait.
+        private void SendToInfirmary(BotFigure figure)
         {
-            const int benchCount = 8;
             figure.Hp = figure.MaxHp;
             figure.Defeated = false;
             figure.Buffs.Clear();       // UpdateFigureHPClientRpc, which also runs on the host
             figure.Debuffs.Clear();
 
             int[] bench = Board.Bench[figure.Owner];
-            for (int i = benchCount - 1; i > 0; i--)
+            int benchCount = bench.Length;
+            int emptySlot = GameRules.InfirmaryShuffleStart(benchCount, slot => UnitAt(bench[slot], figure) != null);
+            if (emptySlot < 0) { return; }
+
+            List<BotFigure> units = new List<BotFigure>();
+            for (int slot = emptySlot + 1; slot < benchCount; slot++) { units.Add(UnitAt(bench[slot], figure)); }
+            for (int i = 0; i < units.Count; i++)
             {
-                if (UnitAt(bench[i], figure, startTiles) != null) { continue; }
-
-                for (int a = i + 1; a < benchCount; a++)
-                {
-                    BotFigure unit = UnitAt(bench[a], figure, startTiles);
-                    if (unit == null) { return true; }   // the game throws here
-                    if (Board.Names[bench[a]] == "Infirmary")
-                    {
-                        int secondsIn = a - (i + 1);
-                        if (deferredWaits != null && secondsIn > waitDeferSeconds) { deferredWaits.Add(unit.Index); }
-                        // debuffs.Add throws if Wait is already there, ending the coroutine
-                        else if (!unit.Debuffs.Add((int)SE.Wait, 1)) { return true; }
-                    }
-                    unit.Tile = bench[a - 1];
-                }
-
-                figure.Tile = bench[benchCount - 1];
-                return i + 1 < benchCount;
+                BotFigure unit = units[i];
+                if (unit == null) { continue; }
+                int slot = emptySlot + 1 + i;
+                if (Board.Names[bench[slot]] == "Infirmary") { unit.Debuffs.Set((int)SE.Wait, GameRules.WaitStacksOnLeavingInfirmary); }
+                unit.Tile = bench[slot - 1];
             }
-            return false;
+            figure.Tile = bench[benchCount - 1];
         }
 
-        private BotFigure UnitAt(int tile, BotFigure except, int[] startTiles)
+        private BotFigure UnitAt(int tile, BotFigure except)
         {
-            for (int i = 0; i < Figures.Count; i++)
+            foreach (BotFigure other in Figures)
             {
-                BotFigure other = Figures[i];
-                if (other == except || other.Removed || other.Owner != except.Owner) { continue; }
-                if (startTiles[i] == tile) { return other; }
+                if (other != except && !other.Removed && other.Owner == except.Owner && other.Tile == tile) { return other; }
             }
             return null;
         }
@@ -293,20 +246,9 @@ namespace WarcryBot
         {
             BotIncoming incoming = figure.Incoming;
 
-            for (int slot = 0; slot < 3; slot++)
-            {
-                BotMove move = figure.Moves[slot];
-                if (move != null && move.Type == FigurineMove.moveTypes.Passive && move.Name == "Enduring Defense")
-                {
-                    incoming.Damage = (int)(incoming.Damage * 0.9f);
-                }
-            }
-
             if (figure.HasBuff(SE.Stealth) && figure.Buffs.Get((int)SE.Stealth) >= 1) { incoming.Block = true; }
 
-            int defense = figure.Def;
-            if (figure.HasBuff(SE.DefenseUp)) { defense += (int)Math.Ceiling(figure.Def * 0.5); }
-            if (figure.HasDebuff(SE.DefenseDown)) { defense -= (int)Math.Ceiling(figure.Def * 0.5); }
+            int defense = GameRules.Defense(figure.Def, figure.HasBuff(SE.DefenseUp), figure.HasDebuff(SE.DefenseDown));
 
             if (incoming.Block)
             {
@@ -315,8 +257,7 @@ namespace WarcryBot
             }
             if (incoming.Damage < 0) { incoming.Damage = 0; }
 
-            int finalDamage = incoming.Damage > 0 ? Math.Max(1, incoming.Damage - defense) : 0;
-            figure.Hp -= finalDamage;
+            figure.Hp -= GameRules.FinalDamage(incoming.Damage, defense);
 
             for (int i = 0; i < incoming.SelfBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.SelfBuffs.KeyAt(i), incoming.SelfBuffs.ValueAt(i)); }
             for (int i = 0; i < incoming.SelfDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.SelfDebuffs.KeyAt(i), incoming.SelfDebuffs.ValueAt(i)); }
@@ -342,12 +283,11 @@ namespace WarcryBot
         #endregion
 
         #region Fights
-        // DetectAttackFigure's checks. The bot's own action list also leaves out the infirmary:
-        // the game lets a figure there attack, which is a bug, not a move to use.
+        // DetectAttackFigure's checks: never from the bench or the infirmary
         public bool CanAttackWith(BotFigure attacker, BotFigure target)
         {
             if (IsOver || attacker.Removed || target.Removed || attacker.Owner != Turn || !CanAttack) { return false; }
-            if (target.Owner == attacker.Owner || Board.NameHasBench[attacker.Tile]) { return false; }
+            if (target.Owner == attacker.Owner || Board.ParentHasBench[attacker.Tile]) { return false; }
             return Targets(attacker).Contains(target);
         }
 
@@ -359,21 +299,9 @@ namespace WarcryBot
             if (!UsableFightMoves(attacker).Contains(attackerSlot) || !UsableFightMoves(defender).Contains(defenderSlot)) { return false; }
 
             ResolveClash(attacker, defender, attackerSlot, defenderSlot);
-
-            // With move effects to resolve, the turn changes at least a second later
-            bool hasMoveEffects = PlayerMoveEffects[1].Count > 0 || PlayerMoveEffects[2].Count > 0;
-            waitDeferSeconds = hasMoveEffects ? 1 : 0;
-            deferredWaits = new List<int>();
-            lateToInfirmary = new Dictionary<int, int>();
-
             SendUnitsToInfirmary();                     // EndCombatEvent
             ResolveMoveEffects(attacker, defender, chooser);
-            lateToInfirmary = null;
             if (!IsOver) { ChangeTurn(false); }
-
-            List<int> waits = deferredWaits;
-            deferredWaits = null;
-            foreach (int index in waits) { Figures[index].Debuffs.Add((int)SE.Wait, 1); }
             return true;
         }
 
@@ -423,8 +351,7 @@ namespace WarcryBot
 
         private static MoveRun NewRun(BotFigure user, BotFigure target, int slot)
         {
-            int attack = user.Atk;
-            if (user.HasBuff(SE.AttackUp)) { attack = (int)(attack * 1.5); }
+            int attack = GameRules.AttackWithBuffs(user.Atk, user.HasBuff(SE.AttackUp));
             return new MoveRun { User = user, Target = target, Move = user.Moves[slot], Slot = slot, Attack = attack };
         }
 
@@ -468,8 +395,6 @@ namespace WarcryBot
                     if (run.User.LifestealAbility) { ok = self.SelfBuffs.Add((int)SE.Lifesteal, 1); }
                     break;
                 case MoveId.DeceptiveEnergy:
-                    // Reads the Lifesteal stacks directly, which throws when there are none
-                    if (!run.User.HasBuff(SE.Lifesteal)) { ok = false; break; }
                     int stacks = run.User.Buffs.Get((int)SE.Lifesteal);
                     enemy.Damage += ((int)(attack * 1.0)) * stacks;
                     ok = self.SelfBuffsRemove.Add((int)SE.Lifesteal, stacks);
@@ -500,9 +425,7 @@ namespace WarcryBot
         }
 
         // Multiplayer_GameManager.InitiatingMoveEffects: the attacker's queue first, then the
-        // defender's. Finishing an effect removes that kind from both players' queues
-        // (Multiplayer_Player.ClearMoveEffect), and the loop counts by index, so a removal can
-        // skip the next entry. A cancelled Pushback is never removed.
+        // defender's, each effect removed from its own queue once handled
         private void ResolveMoveEffects(BotFigure attacker, BotFigure defender, PushChooser chooser)
         {
             for (int pass = 0; pass < 2; pass++)
@@ -512,56 +435,47 @@ namespace WarcryBot
                 BotFigure user = pass == 0 ? defender : attacker;
                 StatusDict queue = PlayerMoveEffects[player];
 
-                for (int k = 0; k < queue.Count; k++)
+                List<int> effects = new List<int>();
+                for (int k = 0; k < queue.Count; k++) { effects.Add(queue.KeyAt(k)); }
+
+                foreach (int effect in effects)
                 {
-                    int effect = queue.KeyAt(k);
                     if (effect == (int)ME.Pushback)
                     {
-                        // A knocked-out figure whose bench had to shuffle is still on its board
-                        // tile when Pushback starts, a second after the fight. It gets pushed from
-                        // there, but its move to the infirmary lands last and wins.
-                        bool late = lateToInfirmary != null && lateToInfirmary.TryGetValue(battleFigure.Index, out int boardTile);
-                        int infirmaryTile = battleFigure.Tile;
-                        if (late) { battleFigure.Tile = lateToInfirmary[battleFigure.Index]; }
-                        List<int>[] levels = PossiblePositionLevels(battleFigure);
-                        if (late) { battleFigure.Tile = infirmaryTile; }
-                        if (levels == null) { continue; }
-
-                        List<int> options = new List<int>();
-                        foreach (int tile in levels[0]) { if (!options.Contains(tile)) { options.Add(tile); } }
-                        int choice = chooser != null ? chooser(this, battleFigure, options, Other(player)) : options[0];
-                        if (!options.Contains(choice)) { choice = options[0]; }
-
-                        if (!late) { MovementSequence(battleFigure, choice); }
-                        RemoveMoveEffectFromBoth(effect);
+                        // Nothing to push once the figure is knocked out and in the infirmary
+                        List<int>[] levels = Board.ParentHasBench[battleFigure.Tile] ? null : PossiblePositionLevels(battleFigure);
+                        if (levels != null)
+                        {
+                            List<int> options = new List<int>();
+                            foreach (int tile in levels[0]) { if (!options.Contains(tile)) { options.Add(tile); } }
+                            int choice = chooser != null ? chooser(this, battleFigure, options, Other(player)) : options[0];
+                            if (!options.Contains(choice)) { choice = options[0]; }
+                            MovementSequence(battleFigure, choice);
+                        }
                     }
                     else if (effect == (int)ME.GrowingFlames)
                     {
                         GrowingFlamesSplash(battleFigure, user, attacker);
-                        RemoveMoveEffectFromBoth(effect);
                     }
+                    queue.Remove(effect);
                 }
             }
-        }
-
-        private void RemoveMoveEffectFromBoth(int effect)
-        {
-            PlayerMoveEffects[1].Remove(effect);
-            PlayerMoveEffects[2].Remove(effect);
         }
 
         // Multiplayer_GameManager.GrowingFlamesMoveEffect: hits the burned figure's teammates
         // next to it, for twice the attacking player's figure's base attack (not the user's)
         private void GrowingFlamesSplash(BotFigure center, BotFigure user, BotFigure turnAttacker)
         {
+            // No splash from a target that the hit knocked out into the infirmary
+            if (center.Removed || Board.ParentHasBench[center.Tile]) { return; }
+
             List<BotFigure> hit = new List<BotFigure>();
             foreach (int tile in Board.Adjacent[center.Tile])
             {
-                int key = Board.NameKey[tile];
                 foreach (BotFigure figure in Figures)
                 {
                     if (figure.Removed || figure == user || figure.Owner == user.Owner || figure.Defeated) { continue; }
-                    if (Board.NameKey[figure.Tile] == key) { hit.Add(figure); }
+                    if (figure.Tile == tile) { hit.Add(figure); }
                 }
             }
 
@@ -624,34 +538,31 @@ namespace WarcryBot
             }
         }
 
-        // Figurine.InflictStatusEffectServerRpc. The loops count by index while effects run out
-        // and get removed, so the effect after one that runs out is skipped that turn.
+        // Figurine.InflictStatusEffectServerRpc: every buff, then every debuff, loses a stack.
         // Returns whether any tick will check for a knockout.
         private bool TickStatusEffects(BotFigure figure)
         {
             bool checks = false;
-            for (int i = 0; i < figure.Buffs.Count; i++)
+            foreach (int effect in Keys(figure.Buffs))
             {
-                int effect = figure.Buffs.KeyAt(i);
                 if (IsPersistent(effect)) { continue; }
                 int stacks = figure.Buffs.Get(effect) - 1;
                 if (stacks == 0) { figure.Buffs.Remove(effect); } else { figure.Buffs.Set(effect, stacks); }
                 checks = true;
             }
 
-            for (int i = 0; i < figure.Debuffs.Count; i++)
+            foreach (int effect in Keys(figure.Debuffs))
             {
-                int effect = figure.Debuffs.KeyAt(i);
                 switch ((SE)effect)
                 {
                     case SE.Bleed:
-                        figure.Hp -= (int)(figure.MaxHp * 0.1);
+                        figure.Hp -= GameRules.BleedDamage(figure.MaxHp);
                         break;
                     case SE.Burn:
-                        figure.Hp -= 2;
+                        figure.Hp -= GameRules.BurnDamage;
                         break;
                     case SE.Decay:
-                        if (figure.Debuffs.Get(effect) - 1 == 0) { figure.Hp = 0; }
+                        if (GameRules.DecayKnocksOut(figure.Debuffs.Get(effect))) { figure.Hp = 0; }
                         break;
                 }
                 if (IsPersistent(effect)) { continue; }
@@ -660,6 +571,13 @@ namespace WarcryBot
                 checks = true;
             }
             return checks;
+        }
+
+        private static List<int> Keys(StatusDict dict)
+        {
+            List<int> keys = new List<int>(dict.Count);
+            for (int i = 0; i < dict.Count; i++) { keys.Add(dict.KeyAt(i)); }
+            return keys;
         }
         #endregion
 

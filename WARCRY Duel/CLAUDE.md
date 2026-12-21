@@ -208,6 +208,22 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
   narrowly-scoped event like `OnDefeatedByStatusEffect`, not a blanket hook
   on `DefeatedEvent`.
 
+## Shared rules and the bot's model of the game
+
+- `Assets/Scripts/GameRules.cs` holds rule calculations used by both the real game
+  and the offline bot: damage and defense, Attack Up, status tick amounts, the Wait
+  rule, which moves a figure can pick in a fight, reachable tiles, and where the
+  infirmary bench shuffle starts. Change a rule there and both sides follow.
+- `Assets/Scripts/Bot/` is the bot's own plain C# copy of the game (`BotGameState`),
+  used to look ahead. It shares `GameRules` but repeats the sequencing the game
+  spreads across coroutines: fight timing, move effects, External Moves, the
+  infirmary. A new move or status effect, or a change to that sequencing, needs a
+  matching change in `BotGameState` (an unknown move logs a warning on capture).
+- To confirm the two still agree, start an offline match in the editor and run
+  `WarcryBot.BotModelCheck.Run(turns, timeScale, seed, "PREFIX")`: it plays both
+  sides at random and logs `PREFIX MISMATCH` lines wherever the model's prediction
+  differs from what the game did.
+
 ## Figurine data layer
 
 - `FigurineData.cs` is a `[CreateAssetMenu]` ScriptableObject (`figurineName`,

@@ -677,9 +677,10 @@ public class Multiplayer_GameManager : NetworkBehaviour
         Multiplayer_Player moveEffectPlayer = attacker;
         for (int i = 0; i < 2; i++)
         {
-            for (int k = 0; k < moveEffectPlayer.moveEffects.Count; k++)
+            // Over a copy, removing each effect from this player's queue once it's handled
+            // (finished or cancelled), so nothing is skipped and nothing stays queued
+            foreach (KeyValuePair<FigurineEffect.MoveEffects, int> moveEffect in moveEffectPlayer.moveEffects.ToList())
             {
-                KeyValuePair<FigurineEffect.MoveEffects, int> moveEffect = moveEffectPlayer.moveEffects.ElementAt(k);
 
                 switch (moveEffect.Key)
                 {
@@ -697,8 +698,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
                         break;
                 }
 
-                
-
+                moveEffectPlayer.moveEffects.Remove(moveEffect.Key);
                 activeMoveEffect = FigurineEffect.MoveEffects.None;
             }
 
@@ -724,8 +724,11 @@ public class Multiplayer_GameManager : NetworkBehaviour
             MoveEffectState = MoveEffectStateEnum.PLAYERONE;
         }
 
-        // Check Move Effect
-        List<Tile>[] enemyPossiblePositions = moveEffectPlayer.playerBattleFigure.GetPossiblePositions();
+        // Check Move Effect. A figure knocked out in the fight is already in the infirmary
+        // (under its bench), and there's nothing to push.
+        Figurine pushedFigure = moveEffectPlayer.playerBattleFigure;
+        bool knockedOut = pushedFigure.CurrentSpacePos.transform.parent.name.Contains("Bench");
+        List<Tile>[] enemyPossiblePositions = knockedOut ? null : pushedFigure.GetPossiblePositions();
         if (enemyPossiblePositions == null)
         {
             Multiplayer_GameManager.Instance.activeMoveEffect = FigurineEffect.MoveEffects.None;
@@ -765,8 +768,11 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
         }
 
+        // A target knocked out by the hit is already in its infirmary: no splash from there
+        bool knockedOut = currentTile == null || currentTile.transform.parent.name.Contains("Bench");
+
         // Checks each accessible tile connecting to the parent tile
-        foreach (Tile possibleTargetTile in currentTile.AccessibleTiles)
+        foreach (Tile possibleTargetTile in knockedOut ? new List<Tile>() : currentTile.AccessibleTiles)
         {
             foreach (GameObject figure in Figurines)
             {
@@ -779,7 +785,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
                 if (figure.name != moveEffectUser.playerBattleFigure.gameObject.name &&
                     figureComponent.Team != moveEffectUser.playerBattleFigure.Team)
                 {
-                    if (figureComponent.CurrentSpacePos.name == possibleTargetTile.name)
+                    if (figureComponent.CurrentSpacePos == possibleTargetTile.gameObject)
                     {
                         if (figureComponent.isDefeated == false)
                         {
