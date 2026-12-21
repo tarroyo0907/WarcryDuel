@@ -1389,7 +1389,7 @@ MonoBehaviour:
   defenseStat: 1
   movementPoints: 3
   isSpawnable: 0
-  isAbleToFight: 0
+  isAbleToFight: 1
   move1: {fileID: 11400000, guid: 238e23876dba09541ba93c6b2bbb110a, type: 2}
   move2: {fileID: 11400000, guid: f35f8da752533e64b98ce6ab034f9689, type: 2}
   move3: {fileID: 11400000, guid: b10068e0571bae844b63de7721755828, type: 2}

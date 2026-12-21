@@ -331,11 +331,20 @@ public class BattleUI : NetworkBehaviour
         // Determines what move the player selected based on the name of the button that they clicked
         FigurineMove move = MoveClicked(player, buttonClickedName);
 
+        // Only one move per fight, and only one that can be used now
+        if (move == null || player.combatMove != null)
+        {
+            return;
+        }
+
         // Check if the move is on cooldown
         if (player.playerBattleFigure.moveCooldowns[move] > 0 || move.moveType == FigurineMove.moveTypes.Passive || move.moveType == FigurineMove.moveTypes.External)
         {
             return;
         }
+
+        // Saved only once it's allowed, so a rejected tap can't be used in the fight
+        player.combatMove = move;
         OnBattleMoveChosen?.Invoke();
 
         MoveSelectedClientRpc(move.moveName, playerAttacking);
@@ -383,23 +392,17 @@ public class BattleUI : NetworkBehaviour
         switch (buttonClickedName)
         {
             case "Move1Button":
-                player.combatMove = player.playerBattleFigure.move1;
-
-                break;
+                return player.playerBattleFigure.move1;
 
             case "Move2Button":
-                player.combatMove = player.playerBattleFigure.move2;
-                break;
+                return player.playerBattleFigure.move2;
 
             case "Move3Button":
-                player.combatMove = player.playerBattleFigure.move3;
-                break;
+                return player.playerBattleFigure.move3;
 
             default:
-                break;
+                return null;
         }
-
-        return player.combatMove;
     }
     #endregion
 

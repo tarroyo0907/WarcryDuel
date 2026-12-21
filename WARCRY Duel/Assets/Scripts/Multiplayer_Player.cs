@@ -59,6 +59,7 @@ public class Multiplayer_Player : NetworkBehaviour
     public Figurine enemyBattleFigure;
     public bool canInteract = true;
     private bool hasFigurineStartedMoving = false;
+    private bool isPushingBack = false;
 
     public FigurineMove combatMove;
     public Dictionary<FigurineEffect.MoveEffects, int> moveEffects = new Dictionary<FigurineEffect.MoveEffects, int>();
@@ -582,6 +583,9 @@ public class Multiplayer_Player : NetworkBehaviour
 
     public void CompleteMoveEffect(GameObject hitObject)
     {
+        // A tap while the pushed figure is still moving would push it again
+        if (isPushingBack) { return; }
+
         switch (Multiplayer_GameManager.Instance.activeMoveEffect)
         {
             case FigurineEffect.MoveEffects.Pushback:
@@ -598,9 +602,7 @@ public class Multiplayer_Player : NetworkBehaviour
                     if (hitObject == possiblePosition.gameObject)
                     {
                         Debug.Log("Completed Pushback Move Effect!");
-                        StartCoroutine(enemyBattleFigure.MovementSequence(possiblePosition));
-                        CompleteMoveEffectClientRpc();
-                        OnCompletedMoveEffect?.Invoke(this);
+                        StartCoroutine(PushbackCoroutine(possiblePosition));
                         break;
                     }
                 }
@@ -608,6 +610,17 @@ public class Multiplayer_Player : NetworkBehaviour
             default:
                 break;
         }
+    }
+
+    // Completes Pushback only once the figure has landed, so the turn doesn't pass mid-move
+    private IEnumerator PushbackCoroutine(Tile tile)
+    {
+        isPushingBack = true;
+        yield return StartCoroutine(enemyBattleFigure.MovementSequence(tile));
+        isPushingBack = false;
+
+        CompleteMoveEffectClientRpc();
+        OnCompletedMoveEffect?.Invoke(this);
     }
 
     [ClientRpc]
