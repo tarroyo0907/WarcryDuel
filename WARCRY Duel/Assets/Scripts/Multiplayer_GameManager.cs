@@ -438,6 +438,8 @@ public class Multiplayer_GameManager : NetworkBehaviour
     [ClientRpc]
     private void CombatClashClientRpc()
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         Debug.Log("Initiating Moves");
         InitiateMoves?.Invoke();
     }
@@ -497,6 +499,8 @@ public class Multiplayer_GameManager : NetworkBehaviour
     [ClientRpc]
     private void EndCombatClientRpc()
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         // Invokes the End Combat Event
         EndCombatEvent?.Invoke();
     }
@@ -639,6 +643,8 @@ public class Multiplayer_GameManager : NetworkBehaviour
     [ClientRpc]
     private void SpawnBattleStandInsClientRpc(NetworkObjectReference figure1Reference, NetworkObjectReference figure2Reference)
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         figure1Reference.TryGet(out NetworkObject figure1NetworkObject);
         figure2Reference.TryGet(out NetworkObject figure2NetworkObject);
         SpawnBattleStandIns(
@@ -649,6 +655,8 @@ public class Multiplayer_GameManager : NetworkBehaviour
     [ClientRpc]
     private void DespawnBattleStandInsClientRpc(NetworkObjectReference figure1Reference, NetworkObjectReference figure2Reference)
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         if (figure1Reference.TryGet(out NetworkObject figure1NetworkObject))
         {
             DespawnBattleStandIn(figure1NetworkObject.GetComponent<Figurine>());
@@ -811,6 +819,8 @@ public class Multiplayer_GameManager : NetworkBehaviour
     [ClientRpc]
     void GrowingFlamesEffectClientRpc(string figurines, string attackerName)
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         Debug.Log("Growing Flames Effect Client RPC called for figurines: " + figurines);
         string[] figurineNames = figurines.Split(',');
         GameObject attackerGO = GameObject.Find(attackerName);

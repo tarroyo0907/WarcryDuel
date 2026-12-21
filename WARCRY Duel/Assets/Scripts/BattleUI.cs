@@ -363,8 +363,18 @@ public class BattleUI : NetworkBehaviour
         player.combatMove = Resources.Load<FigurineMove>($"Moves/{moveName}");
         DisplayPlayerMoveLabel(player.playerID, moveName);
 
-        // Invokes the BattleMoveChosen Event
-        OnBattleMoveChosen?.Invoke();
+        // Invokes the BattleMoveChosen Event. The ServerRpc already raised it on the host.
+        if (!IsHost) { OnBattleMoveChosen?.Invoke(); }
+    }
+
+    /// <summary>
+    /// Picks a combat move for the bot, through the same checks as a button press. Server only.
+    /// </summary>
+    public void SelectMoveForBot(Multiplayer_Player bot, string buttonName)
+    {
+        if (!IsServer || !bot.IsBot) { return; }
+
+        MoveSelectedServerRpc(buttonName, bot.gameObject);
     }
 
     private FigurineMove MoveClicked(Multiplayer_Player player, string buttonClickedName)

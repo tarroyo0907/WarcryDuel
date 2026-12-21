@@ -376,6 +376,31 @@ public class Multiplayer_Player : NetworkBehaviour
     }
 
     /// <summary>
+    /// Attacks with one of the bot's figures, through the same checks as a player's tap. Server only.
+    /// </summary>
+    public bool BotAttack(Figurine figure, Figurine target)
+    {
+        if (!IsServer || !IsBot || playerID != (int)Multiplayer_GameManager.Instance.GameBattleState ||
+            !Multiplayer_GameManager.Instance.CanAttack || figure.Team != playerTeam)
+        {
+            return false;
+        }
+
+        selectedFigurine = figure;
+        return DetectAttackFigure(target.gameObject, default);
+    }
+
+    /// <summary>
+    /// Picks the bot's tile for a move effect such as Pushback. Server only.
+    /// </summary>
+    public void BotCompleteMoveEffect(Tile tile)
+    {
+        if (!IsServer || !IsBot) { return; }
+
+        CompleteMoveEffect(tile.gameObject);
+    }
+
+    /// <summary>
     /// Moves one of the bot's figures, through the same checks as a player's tap. Server only.
     /// </summary>
     public bool BotMoveFigure(Figurine figure, Tile tile)
@@ -588,6 +613,8 @@ public class Multiplayer_Player : NetworkBehaviour
     [ClientRpc]
     private void CompleteMoveEffectClientRpc()
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         OnCompletedMoveEffect?.Invoke(this);
         Multiplayer_GameManager.Instance.activeMoveEffect = FigurineEffect.MoveEffects.None;
 
@@ -1033,6 +1060,11 @@ public class Multiplayer_Player : NetworkBehaviour
 
         enemyFigurine.TryGet(out NetworkObject enemyNetworkObject);
         Figurine enemyFigure = enemyNetworkObject.gameObject.GetComponent<Figurine>();
+
+        // On the host, DetectAttackFigure already set the battle figures and raised
+        // OnBattleStart. Skipping this also keeps a figure that can't fight from
+        // getting the Empty Move here, which the online server never does either.
+        if (IsHost) { return; }
 
         UpdateBattleFigures(attackerFigure, enemyFigure, attackerID);
 
