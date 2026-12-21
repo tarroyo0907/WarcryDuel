@@ -939,8 +939,13 @@ public class Multiplayer_Player : NetworkBehaviour
     private void ApplyBuffClientRpc(string clickedFigurineName, FigurineEffect.StatusEffects statusEffect, int stacks)
     {
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
-        clickedFigurine.buffs[statusEffect] = clickedFigurine.buffs.GetValueOrDefault(statusEffect) + stacks;
-        clickedFigurine.TakeEffect();
+
+        // The host shares the server's copy, which already has the buff
+        if (!IsHost)
+        {
+            clickedFigurine.buffs[statusEffect] = clickedFigurine.buffs.GetValueOrDefault(statusEffect) + stacks;
+            clickedFigurine.TakeEffect();
+        }
 
         // Currently only used by Rejuvinate; if this RPC gets reused by a
         // non-heal move later, move this to a dedicated RPC instead.
@@ -950,6 +955,8 @@ public class Multiplayer_Player : NetworkBehaviour
     [ClientRpc]
     private void ApplyDebuffClientRpc(string clickedFigurineName, FigurineEffect.StatusEffects statusEffect, int stacks)
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
         clickedFigurine.debuffs[statusEffect] = clickedFigurine.debuffs.GetValueOrDefault(statusEffect) + stacks;
         clickedFigurine.TakeEffect();
@@ -959,8 +966,13 @@ public class Multiplayer_Player : NetworkBehaviour
     private void RemoveDebuffClientRpc(string clickedFigurineName, FigurineEffect.StatusEffects statusEffect)
     {
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
-        clickedFigurine.debuffs.Remove(statusEffect);
-        clickedFigurine.TakeEffect();
+
+        // The host shares the server's copy, which already had it removed
+        if (!IsHost)
+        {
+            clickedFigurine.debuffs.Remove(statusEffect);
+            clickedFigurine.TakeEffect();
+        }
 
         // Currently only used by Cleansing Rose; if this RPC gets reused by a
         // non-heal move later, move this to a dedicated RPC instead.
@@ -970,6 +982,8 @@ public class Multiplayer_Player : NetworkBehaviour
     [ClientRpc]
     private void RemoveBuffClientRpc(string clickedFigurineName, FigurineEffect.StatusEffects statusEffect)
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
         clickedFigurine.buffs.Remove(statusEffect);
         clickedFigurine.TakeEffect();
@@ -980,6 +994,8 @@ public class Multiplayer_Player : NetworkBehaviour
     [ClientRpc]
     private void FortificationClientRpc(string originalRockName, string newRockName)
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         // Name-based, not NetworkObjectReference: this runs in the same tick
         // as the Spawn() call, and TryGet() depends on Netcode's own
         // spawn-registration bookkeeping having settled on the client by
@@ -1002,21 +1018,28 @@ public class Multiplayer_Player : NetworkBehaviour
     private void FruitfulFuryClientRpc(string selectedFigureName, string clickedFigurineName)
     {
         Figurine clickedFigurine = GameObject.Find(clickedFigurineName).GetComponent<Figurine>();
-        Figurine externalMoveSelectedFigurine = GameObject.Find(selectedFigureName).GetComponent<Figurine>();
-        int lifestealValue = externalMoveSelectedFigurine.buffs[FigurineEffect.StatusEffects.Lifesteal];
-        clickedFigurine.currentHealth += lifestealValue * externalMoveSelectedFigurine.attackStat;
-        if (clickedFigurine.currentHealth > clickedFigurine.totalHealth)
+
+        // The host shares the server's copy: it's already healed, and Lifesteal is gone
+        if (!IsHost)
         {
-            clickedFigurine.currentHealth = clickedFigurine.totalHealth;
+            Figurine externalMoveSelectedFigurine = GameObject.Find(selectedFigureName).GetComponent<Figurine>();
+            int lifestealValue = externalMoveSelectedFigurine.buffs[FigurineEffect.StatusEffects.Lifesteal];
+            clickedFigurine.currentHealth += lifestealValue * externalMoveSelectedFigurine.attackStat;
+            if (clickedFigurine.currentHealth > clickedFigurine.totalHealth)
+            {
+                clickedFigurine.currentHealth = clickedFigurine.totalHealth;
+            }
+            clickedFigurine.TakeEffect();
+            externalMoveSelectedFigurine.buffs.Remove(FigurineEffect.StatusEffects.Lifesteal);
         }
-        clickedFigurine.TakeEffect();
-        externalMoveSelectedFigurine.buffs.Remove(FigurineEffect.StatusEffects.Lifesteal);
         OnHealEffectTriggered?.Invoke(clickedFigurine);
     }
 
     [ClientRpc]
     private void HeatSiphonClientRpc(string selectedFigureName)
     {
+        if (IsHost) { return; }    // The server side already did this on the host
+
         Figurine selectedFigurine = GameObject.Find(selectedFigureName).GetComponent<Figurine>();
 
         // Grabs all the figurines on the board
@@ -1051,7 +1074,7 @@ public class Multiplayer_Player : NetworkBehaviour
     private void CompleteExternalMoveClientRpc(string externalMoveAnnouncement)
     {
         activeExternalMove = "";
-        OnCompletedExternalMove?.Invoke(this);
+        if (!IsHost) { OnCompletedExternalMove?.Invoke(this); }    // CompleteExternalMove raised it on the host
         ExternalMoveAnnouncement?.Invoke(externalMoveAnnouncement);
     }
 
@@ -1059,7 +1082,7 @@ public class Multiplayer_Player : NetworkBehaviour
     private void CancelExternalMoveClientRpc()
     {
         activeExternalMove = "";
-        OnCancelledExternalMove?.Invoke(this);
+        if (!IsHost) { OnCancelledExternalMove?.Invoke(this); }    // CompleteExternalMove raised it on the host
     }
     #endregion
 
