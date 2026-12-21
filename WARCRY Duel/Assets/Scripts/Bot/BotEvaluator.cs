@@ -18,6 +18,8 @@ namespace WarcryBot
             public double SpawnBlocked = 25;       // one of the player's spawn points is occupied...
             public double SpawnBlockedPerBenchUnit = 15;   // ...plus this per unit waiting on the bench
             public double BothSpawnsBlocked = 120; // extra when nothing can come out at all
+            public double EnemyOnSpawnFactor = 2;  // an enemy on a spawn point is worse than a friend there
+            public double SpawnThreatFactor = 0.75; // the opponent, about to move, can reach a free spawn point
             public double Health = 40;             // scaled by the share of health left
             public double Rock = 5;
             public double TurnsToGoal = 25;        // per turn of walking saved toward the enemy goal
@@ -26,6 +28,7 @@ namespace WarcryBot
             public double TwoTurnThreat = 150;     // the player about to move has a figure two moves from the goal
             public double TwoThreats = 600;        // two or more: hard to block both
             public double Guard = 20;              // a figure on a tile next to its own goal (up to two)
+            public double GoalSitter = 60;         // a figure standing on its own goal
             public double BuffStack = 4;
             public double LifestealStack = 8;
             public double DebuffStack = 6;
@@ -129,6 +132,7 @@ namespace WarcryBot
                 if (figure.Owner == mover && turns == 2 && !board.ParentHasBench[figure.Tile]) { score += sign * W.TwoTurnThreat; }
 
                 if (figure.Spawnable || board.ParentHasBench[figure.Tile]) { continue; }
+                if (figure.Tile == OwnGoal(board, figure.Owner)) { score += sign * W.GoalSitter; }
                 if (Array.IndexOf(board.Adjacent[OwnGoal(board, figure.Owner)], figure.Tile) >= 0 ||
                     Array.IndexOf(board.Adjacent[figure.Tile], OwnGoal(board, figure.Owner)) >= 0)
                 {
@@ -152,22 +156,52 @@ namespace WarcryBot
         }
 
         // Occupied spawn points keep the bench from coming out: by the player's own figures or
-        // rock, or by the opponent's. Worse the more units are waiting on the bench.
+        // rock, or worse, by the opponent's. Worse the more units are waiting on the bench.
+        // A free spawn point the opponent can step onto with their next move counts nearly as
+        // much: giving up the lane in front of it lets them in.
         private double SpawnPenalty(BotGameState state, int player)
         {
             int benchUnits = 0;
-            bool[] occupied = new bool[board.TileCount];
+            BotFigure[] occupant = new BotFigure[board.TileCount];
             foreach (BotFigure figure in state.Figures)
             {
                 if (figure.Removed || figure.Tile < 0) { continue; }
-                occupied[figure.Tile] = true;
+                occupant[figure.Tile] = figure;
                 if (figure.Owner == player && board.ParentHasBench[figure.Tile] && !board.NameHasInfirmary[figure.Tile]) { benchUnits++; }
             }
 
-            int blocked = 0;
-            foreach (int tile in spawnPoints[player]) { if (occupied[tile]) { blocked++; } }
+            // Free spawn points the opponent can reach, if it's their move
+            HashSet<int> threatened = new HashSet<int>();
+            int opponent = BotGameState.Other(player);
+            if (state.Turn == opponent && state.MovementTurns > 0)
+            {
+                foreach (BotFigure figure in state.Figures)
+                {
+                    if (figure.Removed || figure.Owner != opponent || figure.Spawnable) { continue; }
+                    if (board.NameHasInfirmary[figure.Tile] || BotGameState.IsWaiting(figure)) { continue; }
+                    foreach (int tile in state.PossiblePositions(figure))
+                    {
+                        if (Array.IndexOf(spawnPoints[player], tile) >= 0) { threatened.Add(tile); }
+                    }
+                }
+            }
 
-            double penalty = blocked * (W.SpawnBlocked + W.SpawnBlockedPerBenchUnit * benchUnits);
+            double perSpawn = W.SpawnBlocked + W.SpawnBlockedPerBenchUnit * benchUnits;
+            double penalty = 0;
+            int blocked = 0;
+            foreach (int tile in spawnPoints[player])
+            {
+                BotFigure figure = occupant[tile];
+                if (figure != null)
+                {
+                    blocked++;
+                    penalty += figure.Owner == player ? perSpawn : perSpawn * W.EnemyOnSpawnFactor;
+                }
+                else if (threatened.Contains(tile))
+                {
+                    penalty += perSpawn * W.EnemyOnSpawnFactor * W.SpawnThreatFactor;
+                }
+            }
             if (blocked > 0 && blocked == spawnPoints[player].Length) { penalty += W.BothSpawnsBlocked; }
             return penalty;
         }
@@ -185,7 +219,9 @@ namespace WarcryBot
         }
 
         // Moves the figure needs to reach the goal, walking only through free tiles, so
-        // figures standing in the way count. Large when it can't get there at all.
+        // figures standing in the way count. Large when it can't get there at all. A figure on
+        // the goal itself only adds a turn: it can be attacked or knocked off, so it doesn't
+        // shut the goal for good.
         private int TurnsToGoal(BotGameState state, BotFigure figure)
         {
             const int Never = 9;
@@ -207,10 +243,10 @@ namespace WarcryBot
             while (queue.Count > 0)
             {
                 int tile = queue.Dequeue();
-                if (tile == goal) { return (seen[tile] + figure.Mp - 1) / figure.Mp; }
+                if (tile == goal) { return (seen[tile] + figure.Mp - 1) / figure.Mp + (occupied[goal] ? 1 : 0); }
                 foreach (int next in board.Adjacent[tile])
                 {
-                    if (seen[next] >= 0 || occupied[next]) { continue; }
+                    if (seen[next] >= 0 || (occupied[next] && next != goal)) { continue; }
                     seen[next] = seen[tile] + 1;
                     queue.Enqueue(next);
                 }
