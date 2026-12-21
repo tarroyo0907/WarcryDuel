@@ -449,8 +449,9 @@ namespace WarcryBot
                 {
                     if (effect == (int)ME.Pushback)
                     {
-                        // Nothing to push once the figure is knocked out and in the infirmary
-                        List<int>[] levels = Board.ParentHasBench[battleFigure.Tile] ? null : PossiblePositionLevels(battleFigure);
+                        // Nothing to push once the figure is knocked out: in the infirmary, or a
+                        // rock that was despawned
+                        List<int>[] levels = battleFigure.Removed || Board.ParentHasBench[battleFigure.Tile] ? null : PossiblePositionLevels(battleFigure);
                         if (levels != null)
                         {
                             List<int> options = new List<int>();

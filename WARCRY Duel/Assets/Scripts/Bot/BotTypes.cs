@@ -32,37 +32,52 @@ namespace WarcryBot
 
     // A small ordered list of (key, stacks), like the Dictionaries in FigurineEffect: Add fails on a
     // key that's already there, where the game's Dictionary.Add throws.
+    // The lists are only made once something is added: most stay empty, and the search copies
+    // the game thousands of times a turn.
     public sealed class EffectList
     {
-        private readonly List<int> keys = new List<int>(2);
-        private readonly List<int> values = new List<int>(2);
+        private List<int> keys;
+        private List<int> values;
 
-        public int Count { get { return keys.Count; } }
+        public int Count { get { return keys == null ? 0 : keys.Count; } }
         public int KeyAt(int i) { return keys[i]; }
         public int ValueAt(int i) { return values[i]; }
 
         public bool Add(int key, int value)
         {
+            if (keys == null)
+            {
+                keys = new List<int>(2);
+                values = new List<int>(2);
+            }
             if (keys.Contains(key)) { return false; }
             keys.Add(key);
             values.Add(value);
             return true;
         }
 
-        public void Clear() { keys.Clear(); values.Clear(); }
+        public void Clear()
+        {
+            if (keys == null) { return; }
+            keys.Clear();
+            values.Clear();
+        }
 
         public EffectList Clone()
         {
             EffectList copy = new EffectList();
-            copy.keys.AddRange(keys);
-            copy.values.AddRange(values);
+            if (Count > 0)
+            {
+                copy.keys = new List<int>(keys);
+                copy.values = new List<int>(values);
+            }
             return copy;
         }
 
         public override string ToString()
         {
             System.Text.StringBuilder text = new System.Text.StringBuilder();
-            for (int i = 0; i < keys.Count; i++)
+            for (int i = 0; i < Count; i++)
             {
                 if (i > 0) { text.Append(' '); }
                 text.Append(keys[i]).Append(':').Append(values[i]);
@@ -76,21 +91,25 @@ namespace WarcryBot
     {
         public int Damage;
         public bool Block;
-        public EffectList SelfBuffs = new EffectList();
-        public EffectList SelfDebuffs = new EffectList();
-        public EffectList SelfBuffsRemove = new EffectList();
-        public EffectList SelfDebuffsRemove = new EffectList();
-        public EffectList EnemyBuffs = new EffectList();
-        public EffectList EnemyDebuffs = new EffectList();
-        public EffectList MoveEffects = new EffectList();
+        // Each list is only made when first asked for: almost every figure has nothing incoming
+        private EffectList selfBuffs, selfDebuffs, selfBuffsRemove, selfDebuffsRemove, enemyBuffs, enemyDebuffs, moveEffects;
+        public EffectList SelfBuffs { get { return selfBuffs ?? (selfBuffs = new EffectList()); } set { selfBuffs = value; } }
+        public EffectList SelfDebuffs { get { return selfDebuffs ?? (selfDebuffs = new EffectList()); } set { selfDebuffs = value; } }
+        public EffectList SelfBuffsRemove { get { return selfBuffsRemove ?? (selfBuffsRemove = new EffectList()); } set { selfBuffsRemove = value; } }
+        public EffectList SelfDebuffsRemove { get { return selfDebuffsRemove ?? (selfDebuffsRemove = new EffectList()); } set { selfDebuffsRemove = value; } }
+        public EffectList EnemyBuffs { get { return enemyBuffs ?? (enemyBuffs = new EffectList()); } set { enemyBuffs = value; } }
+        public EffectList EnemyDebuffs { get { return enemyDebuffs ?? (enemyDebuffs = new EffectList()); } set { enemyDebuffs = value; } }
+        public EffectList MoveEffects { get { return moveEffects ?? (moveEffects = new EffectList()); } set { moveEffects = value; } }
+
+        private static bool None(EffectList list) { return list == null || list.Count == 0; }
+        private static EffectList Copy(EffectList list) { return None(list) ? null : list.Clone(); }
 
         public bool IsEmpty
         {
             get
             {
-                return Damage == 0 && !Block && SelfBuffs.Count == 0 && SelfDebuffs.Count == 0 &&
-                       SelfBuffsRemove.Count == 0 && SelfDebuffsRemove.Count == 0 && EnemyBuffs.Count == 0 &&
-                       EnemyDebuffs.Count == 0 && MoveEffects.Count == 0;
+                return Damage == 0 && !Block && None(selfBuffs) && None(selfDebuffs) && None(selfBuffsRemove) &&
+                       None(selfDebuffsRemove) && None(enemyBuffs) && None(enemyDebuffs) && None(moveEffects);
             }
         }
 
@@ -101,13 +120,13 @@ namespace WarcryBot
             {
                 Damage = Damage,
                 Block = Block,
-                SelfBuffs = SelfBuffs.Clone(),
-                SelfDebuffs = SelfDebuffs.Clone(),
-                SelfBuffsRemove = SelfBuffsRemove.Clone(),
-                SelfDebuffsRemove = SelfDebuffsRemove.Clone(),
-                EnemyBuffs = EnemyBuffs.Clone(),
-                EnemyDebuffs = EnemyDebuffs.Clone(),
-                MoveEffects = MoveEffects.Clone()
+                selfBuffs = Copy(selfBuffs),
+                selfDebuffs = Copy(selfDebuffs),
+                selfBuffsRemove = Copy(selfBuffsRemove),
+                selfDebuffsRemove = Copy(selfDebuffsRemove),
+                enemyBuffs = Copy(enemyBuffs),
+                enemyDebuffs = Copy(enemyDebuffs),
+                moveEffects = Copy(moveEffects)
             };
         }
 

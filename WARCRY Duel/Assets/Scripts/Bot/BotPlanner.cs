@@ -31,11 +31,13 @@ namespace WarcryBot
         public List<BotAction> Actions = new List<BotAction>();
         public double Score;
         public int TurnsTried;
+        public int Searched;            // how many of them got the opponent's reply played out
+        public long Milliseconds;
         public string FinalPosition;    // PositionKey after the turn, when it ends without a fight
 
         public override string ToString()
         {
-            return string.Join(", ", Actions.ConvertAll(a => a.ToString())) + $" (score {Score:0.0}, {TurnsTried} turns tried)";
+            return string.Join(", ", Actions.ConvertAll(a => a.ToString())) + $" (score {Score:0.0}, {TurnsTried} turns tried, {Searched} searched, {Milliseconds} ms)";
         }
     }
 
@@ -56,48 +58,87 @@ namespace WarcryBot
         }
 
         #region Whole turns
-        // The best turn from here: an optional External Move before or after an optional
-        // move, then a fight or the end of the turn
-        public BotTurnPlan BestTurn(BotGameState start)
+        // How far ahead the bot looks: 1 scores each of its turns as it ends; 2 also plays out
+        // the opponent's best reply to each of its most promising turns
+        public int Depth = 2;
+        public int Beam = 16;               // how many of its own turns get the reply search
+        public int TimeBudgetMs = 1500;     // stop searching replies after this, keeping the best so far
+
+        // One whole turn the bot could play, and where it leads
+        private sealed class Candidate
         {
-            BotTurnPlan best = null;
-            int tried = 0;
+            public List<BotAction> Actions;
+            public double Static;               // the position's score as the turn ends (a fight: its mixed value)
+            public BotGameState End;            // the position after the turn, when it has no fight
+            public BotGameState BeforeFight;    // the position the fight starts from
+            public int Attacker = -1, Defender = -1;
+            public bool HasMove;
+            public string FinalPosition;
+            public bool IsFight { get { return Attacker >= 0; } }
+        }
 
-            // Passing is usually a losing habit, so a turn without a move costs something when a
-            // move was possible; but it isn't forbidden, for when every move would hurt
-            bool couldMove = false;
-            foreach (var unused in MovesFrom(start)) { couldMove = true; break; }
+        // Every legal whole turn from here: an optional External Move before or after an
+        // optional move, then a fight or the end of the turn
+        // With keep false it only tracks the best score (bestStatic), which is all the
+        // opponent's reply search needs.
+        private List<Candidate> Collect(BotGameState start, bool keep, out double bestStatic)
+        {
+            List<Candidate> candidates = keep ? new List<Candidate>() : null;
+            double best = double.MinValue;
 
-            void Consider(List<BotAction> actions, double score, string finalPosition = null)
+            // The opponent's reply search only needs a good estimate, and most of its fights repeat
+            // with only some other figure moved. A fight between the same two figures, in the same
+            // places and condition, is taken to be worth the same amount more (or less) than ending
+            // the turn as it was the first time; only a fight not seen yet gets played out.
+            Dictionary<long, double> fightGain = keep ? null : new Dictionary<long, double>();
+
+            void Add(List<BotAction> actions, double value, BotGameState end, BotGameState beforeFight = null, BotAction attack = null)
             {
-                tried++;
-                if (couldMove && !actions.Exists(a => a.Type == BotAction.Kind.Move)) { score -= evaluator.W.NoMove; }
-                if (finalPosition != null && RecentPositions != null && RecentPositions.TryGetValue(finalPosition, out int times))
+                if (value > best) { best = value; }
+                if (!keep) { return; }
+                candidates.Add(new Candidate
                 {
-                    score -= evaluator.W.Repeat * times;
-                }
-                score += random.NextDouble() * 0.01;      // breaks ties without favouring list order
-                if (best == null || score > best.Score)
-                {
-                    best = new BotTurnPlan { Actions = new List<BotAction>(actions), Score = score, FinalPosition = finalPosition };
-                }
+                    Actions = new List<BotAction>(actions),
+                    Static = value,
+                    End = end,
+                    BeforeFight = beforeFight,
+                    Attacker = attack != null ? attack.Figure.Index : -1,
+                    Defender = attack != null ? attack.Target.Index : -1,
+                    HasMove = actions.Exists(a => a.Type == BotAction.Kind.Move),
+                    FinalPosition = end != null && !end.IsOver ? PositionKey(end) : null,
+                });
             }
 
-            // Ends the turn here, or starts each possible fight
             void Finish(BotGameState state, List<BotAction> actions)
             {
                 BotGameState ended = state.Clone();
                 ended.EndTurn();
+                double endValue = evaluator.Evaluate(ended, me);
                 actions.Add(new BotAction { Type = BotAction.Kind.EndTurn });
-                Consider(actions, evaluator.Evaluate(ended, me), PositionKey(ended));
+                Add(actions, endValue, ended);
                 actions.RemoveAt(actions.Count - 1);
 
                 foreach (BotAction attack in Attacks(state))
                 {
-                    double value = FightValue(state, state.Figures[attack.Figure.Index], state.Figures[attack.Target.Index], out _);
+                    BotFigure attacker = state.Figures[attack.Figure.Index], defender = state.Figures[attack.Target.Index];
+                    double value;
+                    if (fightGain == null)
+                    {
+                        value = FightValue(state, attacker, defender, out _);
+                    }
+                    else
+                    {
+                        long key = FightKey(state, attacker, defender);
+                        if (fightGain.TryGetValue(key, out double gain)) { value = endValue + gain; }
+                        else
+                        {
+                            value = FightValue(state, attacker, defender, out _);
+                            fightGain[key] = value - endValue;
+                        }
+                    }
                     if (double.IsNaN(value)) { continue; }
                     actions.Add(attack);
-                    Consider(actions, value);
+                    Add(actions, value, null, state, attack);
                     actions.RemoveAt(actions.Count - 1);
                 }
             }
@@ -106,7 +147,7 @@ namespace WarcryBot
             {
                 if (state.IsOver)
                 {
-                    Consider(actions, evaluator.Evaluate(state, me));
+                    Add(actions, evaluator.Evaluate(state, me), state);
                     return;
                 }
                 Finish(state, actions);
@@ -114,7 +155,7 @@ namespace WarcryBot
                 foreach ((BotAction external, BotGameState after) in Externals(state))
                 {
                     actions.Add(external);
-                    if (after.IsOver) { Consider(actions, evaluator.Evaluate(after, me)); }
+                    if (after.IsOver) { Add(actions, evaluator.Evaluate(after, me), after); }
                     else { Finish(after, actions); }
                     actions.RemoveAt(actions.Count - 1);
                 }
@@ -139,20 +180,124 @@ namespace WarcryBot
                 foreach ((BotAction external, BotGameState after) in Externals(start))
                 {
                     path.Add(external);
-                    if (after.IsOver) { Consider(path, evaluator.Evaluate(after, me)); }
+                    if (after.IsOver) { Add(path, evaluator.Evaluate(after, me), after); }
                     else { Moves(after, path, false); }
                     path.RemoveAt(path.Count - 1);
                 }
             }
+            bestStatic = best;
+            return candidates;
+        }
 
-            best.TurnsTried = tried;
-            return best;
+        // Passing is usually a losing habit, so a turn without a move costs something when a
+        // move was possible (but isn't forbidden), and so does ending where it recently ended
+        private double Penalties(Candidate candidate, bool couldMove)
+        {
+            double penalty = 0;
+            if (couldMove && !candidate.HasMove) { penalty += evaluator.W.NoMove; }
+            if (candidate.FinalPosition != null && RecentPositions != null && RecentPositions.TryGetValue(candidate.FinalPosition, out int times))
+            {
+                penalty += evaluator.W.Repeat * times;
+            }
+            return penalty;
+        }
+
+        // The bot's turn for this position, looking as far ahead as Depth says
+        public BotTurnPlan BestTurn(BotGameState start)
+        {
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            List<Candidate> candidates = Collect(start, true, out _);
+            bool couldMove = candidates.Exists(c => c.HasMove);
+
+            // Ranked by how they look as the turn ends
+            List<(Candidate candidate, double score)> ranked = new List<(Candidate, double)>();
+            foreach (Candidate candidate in candidates)
+            {
+                ranked.Add((candidate, candidate.Static - Penalties(candidate, couldMove) + random.NextDouble() * 0.01));
+            }
+            ranked.Sort((x, y) => y.score.CompareTo(x.score));
+
+            Candidate best = ranked[0].candidate;
+            double bestScore = ranked[0].score;
+            int searched = 0;
+
+            if (Depth >= 2)
+            {
+                // The opponent replies with whatever scores best for them as their turn ends.
+                // Each candidate is searched on its own, so they share out over the CPU cores;
+                // once time runs out the rest are skipped (the best-looking one always gets done).
+                BotPlanner opponent = new BotPlanner(BotGameState.Other(me), evaluator, random.Next());
+                int count = Math.Min(Beam, ranked.Count);
+                double[] values = new double[count];
+                double[] jitter = new double[count];
+                for (int i = 0; i < count; i++) { values[i] = double.NaN; jitter[i] = random.NextDouble() * 0.01; }
+                System.Threading.Tasks.Parallel.For(0, count, i =>
+                {
+                    if (i > 0 && clock.ElapsedMilliseconds > TimeBudgetMs) { return; }
+                    Candidate candidate = ranked[i].candidate;
+                    values[i] = candidate.IsFight
+                        ? FightValue(candidate.BeforeFight, candidate.BeforeFight.Figures[candidate.Attacker], candidate.BeforeFight.Figures[candidate.Defender], state => AfterReply(state, opponent), out _)
+                        : AfterReply(candidate.End, opponent);
+                });
+
+                bestScore = double.MinValue;
+                for (int i = 0; i < count; i++)
+                {
+                    if (double.IsNaN(values[i])) { continue; }
+                    searched++;
+                    double value = values[i] - Penalties(ranked[i].candidate, couldMove) + jitter[i];
+                    if (value > bestScore) { best = ranked[i].candidate; bestScore = value; }
+                }
+                if (searched == 0) { best = ranked[0].candidate; bestScore = ranked[0].score; }
+            }
+
+            return new BotTurnPlan
+            {
+                Actions = best.Actions,
+                Score = bestScore,
+                TurnsTried = candidates.Count,
+                Searched = searched,
+                Milliseconds = clock.ElapsedMilliseconds,
+                FinalPosition = best.FinalPosition,
+            };
+        }
+
+        // Everything about the two figures that decides how a fight between them goes
+        private static long FightKey(BotGameState state, BotFigure attacker, BotFigure defender)
+        {
+            long hash = 1469598103934665603L;
+            void Mix(long value) { hash = (hash ^ value) * 1099511628211L; }
+            Mix(state.Turn);
+            foreach (BotFigure figure in new[] { attacker, defender })
+            {
+                Mix(figure.Index); Mix(figure.Tile); Mix(figure.Hp); Mix(figure.Atk); Mix(figure.Def); Mix(figure.WaitGainedTurn);
+                for (int i = 0; i < figure.Cooldowns.Length; i++) { Mix(figure.Cooldowns[i]); }
+                for (int i = 0; i < figure.Buffs.Count; i++) { Mix(figure.Buffs.KeyAt(i) * 1000 + figure.Buffs.ValueAt(i)); }
+                Mix(-1);
+                for (int i = 0; i < figure.Debuffs.Count; i++) { Mix(figure.Debuffs.KeyAt(i) * 1000 + figure.Debuffs.ValueAt(i)); }
+                Mix(figure.Incoming.IsEmpty ? -2 : -3);
+            }
+            return hash;
+        }
+
+        // The position's value to the bot once the opponent has made their best reply
+        private double AfterReply(BotGameState state, BotPlanner opponent)
+        {
+            if (state.IsOver || state.Turn == me) { return evaluator.Evaluate(state, me); }
+            return -opponent.BestStaticValue(state);
+        }
+
+        // The best score this player can reach in one turn, judging each turn as it ends
+        public double BestStaticValue(BotGameState state)
+        {
+            Collect(state, false, out double best);
+            return best == double.MinValue ? evaluator.Evaluate(state, me) : best;
         }
 
         // How many times each position recently ended one of the bot's turns (set by BotController)
         public Dictionary<string, int> RecentPositions;
 
-        // Where every figure stands and how much health it has, and whose turn it is
+        // Where every figure stands, its health and how many statuses it has, and whose turn it is
         public static string PositionKey(BotGameState state)
         {
             System.Text.StringBuilder key = new System.Text.StringBuilder(state.Figures.Count * 8);
@@ -160,7 +305,8 @@ namespace WarcryBot
             foreach (BotFigure figure in state.Figures)
             {
                 if (figure.Removed) { continue; }
-                key.Append(figure.Index).Append(':').Append(figure.Tile).Append(':').Append(figure.Hp).Append(';');
+                key.Append(figure.Index).Append(':').Append(figure.Tile).Append(':').Append(figure.Hp)
+                   .Append(':').Append(figure.Buffs.Count).Append(':').Append(figure.Debuffs.Count).Append(';');
             }
             return key.ToString();
         }
@@ -245,6 +391,20 @@ namespace WarcryBot
         // the bot's mix over its usable move slots. NaN if either side has no usable move.
         public double FightValue(BotGameState state, BotFigure attacker, BotFigure defender, out (List<int> slots, double[] odds) myMix)
         {
+            return FightValue(state, attacker, defender, after => evaluator.Evaluate(after, me), out myMix);
+        }
+
+        // A fight in a live battle: the same guessing game, with each outcome judged after the
+        // opponent's best reply when the bot looks two turns ahead
+        public double BattleValue(BotGameState state, BotFigure attacker, BotFigure defender, out (List<int> slots, double[] odds) myMix)
+        {
+            if (Depth < 2) { return FightValue(state, attacker, defender, out myMix); }
+            BotPlanner opponent = new BotPlanner(BotGameState.Other(me), evaluator, random.Next());
+            return FightValue(state, attacker, defender, after => AfterReply(after, opponent), out myMix, true);
+        }
+
+        private double FightValue(BotGameState state, BotFigure attacker, BotFigure defender, Func<BotGameState, double> judge, out (List<int> slots, double[] odds) myMix, bool parallel = false)
+        {
             myMix = (null, null);
             List<int> attackerSlots = state.UsableFightMoves(attacker);
             List<int> defenderSlots = state.UsableFightMoves(defender);
@@ -256,20 +416,24 @@ namespace WarcryBot
 
             // payoff[mine, theirs], from the bot's side
             double[,] payoff = new double[mySlots.Count, theirSlots.Count];
-            for (int i = 0; i < mySlots.Count; i++)
+            bool legal = true;
+            void Cell(int cell)
             {
-                for (int j = 0; j < theirSlots.Count; j++)
+                int i = cell / theirSlots.Count, j = cell % theirSlots.Count;
+                BotGameState after = state.Clone();
+                int attackerSlot = iAttack ? mySlots[i] : theirSlots[j];
+                int defenderSlot = iAttack ? theirSlots[j] : mySlots[i];
+                if (!after.Fight(after.Figures[attacker.Index], after.Figures[defender.Index], attackerSlot, defenderSlot, evaluator.PushAway))
                 {
-                    BotGameState after = state.Clone();
-                    int attackerSlot = iAttack ? mySlots[i] : theirSlots[j];
-                    int defenderSlot = iAttack ? theirSlots[j] : mySlots[i];
-                    if (!after.Fight(after.Figures[attacker.Index], after.Figures[defender.Index], attackerSlot, defenderSlot, evaluator.PushAway))
-                    {
-                        return double.NaN;
-                    }
-                    payoff[i, j] = evaluator.Evaluate(after, me);
+                    legal = false;
+                    return;
                 }
+                payoff[i, j] = judge(after);
             }
+            int cells = mySlots.Count * theirSlots.Count;
+            if (parallel) { System.Threading.Tasks.Parallel.For(0, cells, Cell); }
+            else { for (int cell = 0; cell < cells && legal; cell++) { Cell(cell); } }
+            if (!legal) { return double.NaN; }
 
             double[] odds = SolveZeroSum(payoff, out double value);
             myMix = (mySlots, odds);
@@ -281,6 +445,30 @@ namespace WarcryBot
         public static double[] SolveZeroSum(double[,] payoff, out double value)
         {
             int rows = payoff.GetLength(0), columns = payoff.GetLength(1);
+
+            // A move that's best whatever the other side does, and the same for them: no need to mix
+            double maximin = double.MinValue, minimax = double.MaxValue;
+            int safest = 0;
+            for (int r = 0; r < rows; r++)
+            {
+                double worst = double.MaxValue;
+                for (int c = 0; c < columns; c++) { worst = Math.Min(worst, payoff[r, c]); }
+                if (worst > maximin) { maximin = worst; safest = r; }
+            }
+            for (int c = 0; c < columns; c++)
+            {
+                double most = double.MinValue;
+                for (int r = 0; r < rows; r++) { most = Math.Max(most, payoff[r, c]); }
+                minimax = Math.Min(minimax, most);
+            }
+            if (maximin >= minimax - 1e-9)
+            {
+                double[] pure = new double[rows];
+                pure[safest] = 1;
+                value = maximin;
+                return pure;
+            }
+
             double[] rowTotals = new double[rows];      // each row's total payoff against the columns picked so far
             double[] columnTotals = new double[columns];
             int[] rowCounts = new int[rows];

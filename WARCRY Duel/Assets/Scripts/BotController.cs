@@ -9,10 +9,10 @@ using WarcryBot;
 
 using static Multiplayer_GameManager;
 
-// Plays the bot's side of an offline match (level 1). Each step it copies the live game into
-// the bot's model, tries every legal whole turn there (on a background thread, so the game
-// keeps running), plays the first action of the best one, then looks again from the new
-// position. In a fight it mixes its moves at random in the proportions that do best against
+// Plays the bot's side of an offline match. It copies the live game into the bot's model,
+// tries every legal whole turn there and plays out the opponent's best reply to the most
+// promising ones (on background threads, so the game keeps running), then plays the best turn
+// one action at a time, planning again whenever the game doesn't go the way the model said. In a fight it mixes its moves at random in the proportions that do best against
 // any reply, without looking at what the player picked.
 public class BotController : MonoBehaviour
 {
@@ -32,6 +32,12 @@ public class BotController : MonoBehaviour
     // Where the bot's last few turns ended, so it doesn't shuffle back and forth forever
     private const int RememberedPositions = 8;
     private readonly Queue<string> recentPositions = new Queue<string>();
+
+    // The turn being played: the bot keeps to it while the game goes the way the model said
+    // it would, and plans again from the live position when it doesn't
+    private BotTurnPlan currentPlan;
+    private int nextAction;
+    private string expectedPosition;
 
     private void Awake()
     {
@@ -63,11 +69,15 @@ public class BotController : MonoBehaviour
 
     private IEnumerator TakeTurn()
     {
-        yield return new WaitForSeconds(ThinkingTime);
+        // Thinks during the pause before the first action, once figures coming back from the
+        // last fight have reached their tiles
+        float turnStart = Time.time;
+        yield return WaitForBoardToSettle();
 
         // Set when the game refuses a step the model allowed, so the bot doesn't retry it
         bool externalBlocked = false;
         bool moveBlocked = false;
+        currentPlan = null;
 
         for (int step = 0; step < MaxStepsPerTurn; step++)
         {
@@ -79,21 +89,35 @@ public class BotController : MonoBehaviour
             if (externalBlocked) { state.ExternalUsed = true; }
             if (moveBlocked) { state.MovementTurns = 0; }
             EnsurePlanner(state.Board);
-            Dictionary<string, int> recent = new Dictionary<string, int>();
-            foreach (string position in recentPositions) { recent[position] = recent.TryGetValue(position, out int times) ? times + 1 : 1; }
-            planner.RecentPositions = recent;
-
-            Task<BotTurnPlan> thinking = Task.Run(() => planner.BestTurn(state));
-            yield return new WaitUntil(() => thinking.IsCompleted);
-            if (thinking.IsFaulted || thinking.Result == null || thinking.Result.Actions.Count == 0)
+            BotTurnPlan plan;
+            if (currentPlan != null && nextAction < currentPlan.Actions.Count && expectedPosition != null &&
+                BotPlanner.PositionKey(state) == expectedPosition)
             {
-                Debug.LogError($"[Bot] Planning failed: {thinking.Exception}");
-                break;
+                plan = currentPlan;
+            }
+            else
+            {
+                Dictionary<string, int> recent = new Dictionary<string, int>();
+                foreach (string position in recentPositions) { recent[position] = recent.TryGetValue(position, out int times) ? times + 1 : 1; }
+                planner.RecentPositions = recent;
+
+                Task<BotTurnPlan> thinking = Task.Run(() => planner.BestTurn(state));
+                yield return new WaitUntil(() => thinking.IsCompleted);
+                if (thinking.IsFaulted || thinking.Result == null || thinking.Result.Actions.Count == 0)
+                {
+                    Debug.LogError($"[Bot] Planning failed: {thinking.Exception}");
+                    break;
+                }
+                plan = thinking.Result;
+                if (step == 0) { yield return new WaitUntil(() => Time.time - turnStart >= ThinkingTime); }
+                currentPlan = plan;
+                nextAction = 0;
+                Debug.Log($"[Bot] Plan: {plan}");
             }
 
-            BotTurnPlan plan = thinking.Result;
-            BotAction action = plan.Actions[0];
-            Debug.Log($"[Bot] Plan: {plan}");
+            BotAction action = plan.Actions[nextAction];
+            nextAction++;
+            expectedPosition = Predict(state, action);
 
             switch (action.Type)
             {
@@ -101,6 +125,7 @@ public class BotController : MonoBehaviour
                     if (!UseExternal(action))
                     {
                         Debug.LogWarning($"[Bot] The game refused {action}");
+                        currentPlan = null;
                         externalBlocked = true;
                         continue;
                     }
@@ -122,6 +147,7 @@ public class BotController : MonoBehaviour
                     if (!moved)
                     {
                         Debug.LogWarning($"[Bot] The game refused {action}");
+                        currentPlan = null;
                         moveBlocked = true;
                         continue;
                     }
@@ -153,6 +179,29 @@ public class BotController : MonoBehaviour
 
         yield return new WaitUntil(() => !SectionManager.IsInfirmaryAnimating);
         if (IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) && !IsGameOver()) { PlayerUI.EndTurnOnServer(); }
+    }
+
+    // The position the model expects after a move or External Move, or null for anything else
+    private static string Predict(BotGameState state, BotAction action)
+    {
+        if (action.Figure == null) { return null; }
+        BotGameState after = state.Clone();
+        BotFigure figure = after.FindFigure(action.Figure.ObjectName);
+        if (figure == null) { return null; }
+        bool done;
+        switch (action.Type)
+        {
+            case BotAction.Kind.Move:
+                done = after.Move(figure, action.Tile);
+                break;
+            case BotAction.Kind.External:
+                BotFigure target = action.Target != null ? after.FindFigure(action.Target.ObjectName) : null;
+                done = after.UseExternal(figure, action.Slot, target, action.Tile, 0);
+                break;
+            default:
+                return null;
+        }
+        return done ? BotPlanner.PositionKey(after) : null;
     }
 
     private void RememberPosition(string position)
@@ -233,7 +282,7 @@ public class BotController : MonoBehaviour
         {
             thinking = Task.Run(() =>
             {
-                planner.FightValue(state, attacker, defender, out (List<int> slots, double[] odds) mix);
+                planner.BattleValue(state, attacker, defender, out (List<int> slots, double[] odds) mix);
                 return mix;
             });
         }

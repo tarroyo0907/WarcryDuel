@@ -114,43 +114,81 @@ namespace WarcryBot
             return figure.Tile < 0 ? Far : distanceToGoal[figure.Owner][figure.Tile];
         }
 
+        // Scratch space for the searches below, one set per thread so planning can run off the
+        // main thread. Marks use a counter instead of being cleared each time.
+        [ThreadStatic] private static int[] seenStamp;
+        [ThreadStatic] private static int[] seenSteps;
+        [ThreadStatic] private static int[] queueBuffer;
+        [ThreadStatic] private static int stamp;
+
         public double Evaluate(BotGameState state, int me)
         {
             if (state.Winner == me) { return W.Win; }
             if (state.IsOver) { return -W.Win; }
 
-            // The player about to move wins if any of their figures can reach the goal
+            int count = board.TileCount;
+            if (seenStamp == null || seenStamp.Length < count)
+            {
+                seenStamp = new int[count];
+                seenSteps = new int[count];
+                queueBuffer = new int[count];
+            }
+
+            BotFigure[] occupant = new BotFigure[count];
+            foreach (BotFigure figure in state.Figures)
+            {
+                if (!figure.Removed && figure.Tile >= 0) { occupant[figure.Tile] = figure; }
+            }
+
+            // Where the player about to move can step this turn: they win if that includes the
+            // goal, and threaten any free spawn point of the other player's it includes
             int mover = state.Turn;
-            if (CanWinNow(state, mover)) { return mover == me ? W.WinNextMove : -W.WinNextMove; }
+            int waiting = BotGameState.Other(mover);
+            bool[] moverReach = new bool[count];
+            if (state.MovementTurns > 0)
+            {
+                foreach (BotFigure figure in state.Figures)
+                {
+                    if (figure.Removed || figure.Owner != mover || figure.Spawnable) { continue; }
+                    if (board.NameHasInfirmary[figure.Tile] || BotGameState.IsWaiting(figure)) { continue; }
+                    Reach(figure, occupant, moverReach);
+                }
+            }
+            if (moverReach[TargetGoal(board, mover)]) { return mover == me ? W.WinNextMove : -W.WinNextMove; }
 
             double score = 0;
             int[] threats = new int[3];
             int[] guards = new int[3];
+            bool[] reach = new bool[count];
             foreach (BotFigure figure in state.Figures)
             {
                 if (figure.Removed) { continue; }
                 double sign = figure.Owner == me ? 1 : -1;
-                int turns = TurnsToGoal(state, figure);
+                int turns = TurnsToGoal(figure, occupant);
                 score += sign * FigureValue(state, figure, turns);
                 if (figure.Owner == mover && turns == 2 && !board.ParentHasBench[figure.Tile]) { score += sign * W.TwoTurnThreat; }
 
                 if (figure.Spawnable || board.ParentHasBench[figure.Tile]) { continue; }
-                if (figure.Tile == OwnGoal(board, figure.Owner)) { score += sign * W.GoalSitter; }
-                if (Array.IndexOf(board.Adjacent[OwnGoal(board, figure.Owner)], figure.Tile) >= 0 ||
-                    Array.IndexOf(board.Adjacent[figure.Tile], OwnGoal(board, figure.Owner)) >= 0)
+                int ownGoal = OwnGoal(board, figure.Owner);
+                if (figure.Tile == ownGoal) { score += sign * W.GoalSitter; }
+                if (Array.IndexOf(board.Adjacent[ownGoal], figure.Tile) >= 0 || Array.IndexOf(board.Adjacent[figure.Tile], ownGoal) >= 0)
                 {
                     guards[figure.Owner]++;
                 }
-                if (figure.Owner != mover && state.PossiblePositions(figure).Contains(TargetGoal(board, figure.Owner)))
+
+                // A figure of the waiting player that could reach the goal on its next move
+                if (figure.Owner == waiting)
                 {
-                    threats[figure.Owner]++;
+                    Array.Clear(reach, 0, count);
+                    Reach(figure, occupant, reach);
+                    if (reach[TargetGoal(board, figure.Owner)]) { threats[figure.Owner]++; }
                 }
             }
 
             for (int player = 1; player <= 2; player++)
             {
                 double sign = player == me ? 1 : -1;
-                score -= sign * SpawnPenalty(state, player);
+                score -= sign * SpawnPenalty(state, player, occupant, player == waiting ? moverReach : null);
                 if (threats[player] == 1) { score += sign * W.OneThreat; }
                 else if (threats[player] >= 2) { score += sign * W.TwoThreats; }
                 score += sign * W.Guard * Math.Min(guards[player], 2);
@@ -158,35 +196,41 @@ namespace WarcryBot
             return score;
         }
 
+        // Marks every tile the figure could move to this turn: within its movement points,
+        // through and onto free tiles only (Figurine.GetPossiblePositions)
+        private void Reach(BotFigure figure, BotFigure[] occupant, bool[] marks)
+        {
+            int mark = ++stamp;
+            int head = 0, tail = 0;
+            queueBuffer[tail++] = figure.Tile;
+            seenStamp[figure.Tile] = mark;
+            seenSteps[figure.Tile] = 0;
+            while (head < tail)
+            {
+                int tile = queueBuffer[head++];
+                if (seenSteps[tile] >= figure.Mp) { continue; }
+                foreach (int next in board.Adjacent[tile])
+                {
+                    if (seenStamp[next] == mark || occupant[next] != null) { continue; }
+                    seenStamp[next] = mark;
+                    seenSteps[next] = seenSteps[tile] + 1;
+                    marks[next] = true;
+                    queueBuffer[tail++] = next;
+                }
+            }
+        }
+
         // Occupied spawn points keep the bench from coming out: by the player's own figures or
         // rock, or worse, by the opponent's. Worse the more units are waiting on the bench.
-        // A free spawn point the opponent can step onto with their next move counts nearly as
-        // much: giving up the lane in front of it lets them in.
-        private double SpawnPenalty(BotGameState state, int player)
+        // A free spawn point the opponent can step onto with their next move (opponentReach,
+        // when it's their move) counts nearly as much: giving up the lane in front of it lets them in.
+        private double SpawnPenalty(BotGameState state, int player, BotFigure[] occupant, bool[] opponentReach)
         {
             int benchUnits = 0;
-            BotFigure[] occupant = new BotFigure[board.TileCount];
             foreach (BotFigure figure in state.Figures)
             {
                 if (figure.Removed || figure.Tile < 0) { continue; }
-                occupant[figure.Tile] = figure;
                 if (figure.Owner == player && board.ParentHasBench[figure.Tile] && !board.NameHasInfirmary[figure.Tile]) { benchUnits++; }
-            }
-
-            // Free spawn points the opponent can reach, if it's their move
-            HashSet<int> threatened = new HashSet<int>();
-            int opponent = BotGameState.Other(player);
-            if (state.Turn == opponent && state.MovementTurns > 0)
-            {
-                foreach (BotFigure figure in state.Figures)
-                {
-                    if (figure.Removed || figure.Owner != opponent || figure.Spawnable) { continue; }
-                    if (board.NameHasInfirmary[figure.Tile] || BotGameState.IsWaiting(figure)) { continue; }
-                    foreach (int tile in state.PossiblePositions(figure))
-                    {
-                        if (Array.IndexOf(spawnPoints[player], tile) >= 0) { threatened.Add(tile); }
-                    }
-                }
             }
 
             double perSpawn = W.SpawnBlocked + W.SpawnBlockedPerBenchUnit * benchUnits;
@@ -206,7 +250,7 @@ namespace WarcryBot
                         penalty += W.BlockerHealth * Math.Max(0, figure.Hp) / Math.Max(1, figure.MaxHp);
                     }
                 }
-                else if (threatened.Contains(tile))
+                else if (opponentReach != null && opponentReach[tile])
                 {
                     penalty += perSpawn * W.EnemyOnSpawnFactor * W.SpawnThreatFactor;
                 }
@@ -215,49 +259,31 @@ namespace WarcryBot
             return penalty;
         }
 
-        private bool CanWinNow(BotGameState state, int player)
-        {
-            int goal = TargetGoal(board, player);
-            foreach (BotFigure figure in state.Figures)
-            {
-                if (figure.Removed || figure.Owner != player || figure.Spawnable) { continue; }
-                if (DistanceToGoal(figure) > figure.Mp) { continue; }
-                if (state.CanMove(figure, goal)) { return true; }
-            }
-            return false;
-        }
-
         // Moves the figure needs to reach the goal, walking only through free tiles, so
         // figures standing in the way count. Large when it can't get there at all. A figure on
         // the goal itself only adds a turn: it can be attacked or knocked off, so it doesn't
         // shut the goal for good.
-        private int TurnsToGoal(BotGameState state, BotFigure figure)
+        private int TurnsToGoal(BotFigure figure, BotFigure[] occupant)
         {
             const int Never = 9;
             if (figure.Spawnable || figure.Mp <= 0 || board.NameHasInfirmary[figure.Tile]) { return Never; }
 
             int goal = TargetGoal(board, figure.Owner);
-            int count = board.TileCount;
-            bool[] occupied = new bool[count];
-            foreach (BotFigure other in state.Figures)
+            int mark = ++stamp;
+            int head = 0, tail = 0;
+            queueBuffer[tail++] = figure.Tile;
+            seenStamp[figure.Tile] = mark;
+            seenSteps[figure.Tile] = 0;
+            while (head < tail)
             {
-                if (!other.Removed && other.Tile >= 0) { occupied[other.Tile] = true; }
-            }
-
-            int[] seen = new int[count];
-            for (int i = 0; i < count; i++) { seen[i] = -1; }
-            Queue<int> queue = new Queue<int>();
-            queue.Enqueue(figure.Tile);
-            seen[figure.Tile] = 0;
-            while (queue.Count > 0)
-            {
-                int tile = queue.Dequeue();
-                if (tile == goal) { return (seen[tile] + figure.Mp - 1) / figure.Mp + (occupied[goal] ? 1 : 0); }
+                int tile = queueBuffer[head++];
+                if (tile == goal) { return (seenSteps[tile] + figure.Mp - 1) / figure.Mp + (occupant[goal] != null ? 1 : 0); }
                 foreach (int next in board.Adjacent[tile])
                 {
-                    if (seen[next] >= 0 || (occupied[next] && next != goal)) { continue; }
-                    seen[next] = seen[tile] + 1;
-                    queue.Enqueue(next);
+                    if (seenStamp[next] == mark || (occupant[next] != null && next != goal)) { continue; }
+                    seenStamp[next] = mark;
+                    seenSteps[next] = seenSteps[tile] + 1;
+                    queueBuffer[tail++] = next;
                 }
             }
             return Never;
