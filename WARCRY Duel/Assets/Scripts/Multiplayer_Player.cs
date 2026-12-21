@@ -314,7 +314,8 @@ public class Multiplayer_Player : NetworkBehaviour
     [ClientRpc]
     private void StartedMovingFigureClientRpc(ClientRpcParams clientRpcParams)
     {
-        OnFigureStartMoving?.Invoke(this);
+        // These events drive the local player's UI, so the bot's moves don't raise them
+        if (IsLocalHuman) { OnFigureStartMoving?.Invoke(this); }
 
         AcknowledgeMovementServerRpc();
     }
@@ -368,8 +369,42 @@ public class Multiplayer_Player : NetworkBehaviour
             selectedFigurine.GetPossibleTargets();
         }
 
+        if (!IsLocalHuman) { return; }    // See StartedMovingFigureClientRpc
+
         OnFigureStopMoving.Invoke(this);
         OnFigureMoved?.Invoke(this);
+    }
+
+    /// <summary>
+    /// Moves one of the bot's figures, through the same checks as a player's tap. Server only.
+    /// </summary>
+    public bool BotMoveFigure(Figurine figure, Tile tile)
+    {
+        if (!IsServer || !IsBot || playerID != (int)Multiplayer_GameManager.Instance.GameBattleState)
+        {
+            return false;
+        }
+
+        if (figure.Team != playerTeam || figure.CurrentSpacePos.name.Contains("Infirmary"))
+        {
+            return false;
+        }
+
+        selectedFigurine = figure;
+        figure.GetPossiblePositions();
+
+        // The bot has no client of its own; the host stands in as the sender
+        ServerRpcParams rpcParams = new ServerRpcParams
+        {
+            Receive = new ServerRpcReceiveParams { SenderClientId = NetworkManager.LocalClientId }
+        };
+        if (!DetectMoveFigure(tile.gameObject, rpcParams))
+        {
+            return false;
+        }
+
+        OnEndTurn?.Invoke(this);
+        return true;
     }
 
     public bool DetectSelectFigure(GameObject hit, ServerRpcParams serverRpcParams)
