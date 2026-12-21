@@ -1,0 +1,219 @@
+using System;
+using System.Collections.Generic;
+using SE = FigurineEffect.StatusEffects;
+
+namespace WarcryBot
+{
+    // Scores a position for one player: how good it looks, in rough points. Called on the
+    // position at the start of a turn, once the previous turn has fully played out.
+    // The weights are a first guess, meant to be tuned once bots play each other.
+    public sealed class BotEvaluator
+    {
+        public sealed class Weights
+        {
+            public double Win = 100000;
+            public double WinNextMove = 50000;     // the player about to move can step onto the goal
+            public double Figure = 100;            // a figure in play (on the board or bench)
+            public double Health = 40;             // scaled by the share of health left
+            public double Rock = 5;
+            public double TurnsToGoal = 25;        // per turn of walking saved toward the enemy goal
+            public double StepToGoal = 3;          // per tile closer, to break ties within a turn
+            public double OneThreat = 120;         // a figure that can reach the goal on its next move
+            public double TwoTurnThreat = 150;     // the player about to move has a figure two moves from the goal
+            public double TwoThreats = 600;        // two or more: hard to block both
+            public double Guard = 20;              // a figure on a tile next to its own goal (up to two)
+            public double BuffStack = 4;
+            public double LifestealStack = 8;
+            public double DebuffStack = 6;
+            public double WaitPenalty = 15;
+            public double CooldownTurn = 2;
+        }
+
+        public readonly Weights W;
+        private readonly BotBoard board;
+        private readonly int[][] distanceToGoal;   // [player] -> walking distance from each tile to the goal that player is heading for
+        private const int Far = 99;
+
+        public BotEvaluator(BotBoard board, Weights weights = null)
+        {
+            this.board = board;
+            W = weights ?? new Weights();
+            distanceToGoal = new int[3][];
+            distanceToGoal[1] = DistancesTo(board.Player2Goal);
+            distanceToGoal[2] = DistancesTo(board.Player1Goal);
+        }
+
+        public static int TargetGoal(BotBoard board, int player) { return player == 1 ? board.Player2Goal : board.Player1Goal; }
+        public static int OwnGoal(BotBoard board, int player) { return player == 1 ? board.Player1Goal : board.Player2Goal; }
+
+        // Steps from each tile to the goal, ignoring figures in the way. Tiles link one way
+        // (a bench slot leads to the spawn points, not back), so each tile is searched from itself.
+        private int[] DistancesTo(int goal)
+        {
+            int count = board.TileCount;
+            int[] result = new int[count];
+            for (int start = 0; start < count; start++)
+            {
+                result[start] = Far;
+                if (goal < 0) { continue; }
+                int[] seen = new int[count];
+                for (int i = 0; i < count; i++) { seen[i] = -1; }
+                Queue<int> queue = new Queue<int>();
+                queue.Enqueue(start);
+                seen[start] = 0;
+                while (queue.Count > 0)
+                {
+                    int tile = queue.Dequeue();
+                    if (tile == goal) { result[start] = seen[tile]; break; }
+                    foreach (int next in board.Adjacent[tile])
+                    {
+                        if (seen[next] >= 0) { continue; }
+                        seen[next] = seen[tile] + 1;
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+            return result;
+        }
+
+        // Steps from a tile to the goal the player is heading for
+        public int DistanceToGoal(int player, int tile)
+        {
+            return tile < 0 ? Far : distanceToGoal[player][tile];
+        }
+
+        public int DistanceToGoal(BotFigure figure)
+        {
+            return figure.Tile < 0 ? Far : distanceToGoal[figure.Owner][figure.Tile];
+        }
+
+        public double Evaluate(BotGameState state, int me)
+        {
+            if (state.Winner == me) { return W.Win; }
+            if (state.IsOver) { return -W.Win; }
+
+            // The player about to move wins if any of their figures can reach the goal
+            int mover = state.Turn;
+            if (CanWinNow(state, mover)) { return mover == me ? W.WinNextMove : -W.WinNextMove; }
+
+            double score = 0;
+            int[] threats = new int[3];
+            int[] guards = new int[3];
+            foreach (BotFigure figure in state.Figures)
+            {
+                if (figure.Removed) { continue; }
+                double sign = figure.Owner == me ? 1 : -1;
+                int turns = TurnsToGoal(state, figure);
+                score += sign * FigureValue(state, figure, turns);
+                if (figure.Owner == mover && turns == 2 && !board.ParentHasBench[figure.Tile]) { score += sign * W.TwoTurnThreat; }
+
+                if (figure.Spawnable || board.ParentHasBench[figure.Tile]) { continue; }
+                if (Array.IndexOf(board.Adjacent[OwnGoal(board, figure.Owner)], figure.Tile) >= 0 ||
+                    Array.IndexOf(board.Adjacent[figure.Tile], OwnGoal(board, figure.Owner)) >= 0)
+                {
+                    guards[figure.Owner]++;
+                }
+                if (figure.Owner != mover && state.PossiblePositions(figure).Contains(TargetGoal(board, figure.Owner)))
+                {
+                    threats[figure.Owner]++;
+                }
+            }
+
+            for (int player = 1; player <= 2; player++)
+            {
+                double sign = player == me ? 1 : -1;
+                if (threats[player] == 1) { score += sign * W.OneThreat; }
+                else if (threats[player] >= 2) { score += sign * W.TwoThreats; }
+                score += sign * W.Guard * Math.Min(guards[player], 2);
+            }
+            return score;
+        }
+
+        private bool CanWinNow(BotGameState state, int player)
+        {
+            int goal = TargetGoal(board, player);
+            foreach (BotFigure figure in state.Figures)
+            {
+                if (figure.Removed || figure.Owner != player || figure.Spawnable) { continue; }
+                if (DistanceToGoal(figure) > figure.Mp) { continue; }
+                if (state.CanMove(figure, goal)) { return true; }
+            }
+            return false;
+        }
+
+        // Moves the figure needs to reach the goal, walking only through free tiles, so
+        // figures standing in the way count. Large when it can't get there at all.
+        private int TurnsToGoal(BotGameState state, BotFigure figure)
+        {
+            const int Never = 9;
+            if (figure.Spawnable || figure.Mp <= 0 || board.NameHasInfirmary[figure.Tile]) { return Never; }
+
+            int goal = TargetGoal(board, figure.Owner);
+            int count = board.TileCount;
+            bool[] occupied = new bool[count];
+            foreach (BotFigure other in state.Figures)
+            {
+                if (!other.Removed && other.Tile >= 0) { occupied[other.Tile] = true; }
+            }
+
+            int[] seen = new int[count];
+            for (int i = 0; i < count; i++) { seen[i] = -1; }
+            Queue<int> queue = new Queue<int>();
+            queue.Enqueue(figure.Tile);
+            seen[figure.Tile] = 0;
+            while (queue.Count > 0)
+            {
+                int tile = queue.Dequeue();
+                if (tile == goal) { return (seen[tile] + figure.Mp - 1) / figure.Mp; }
+                foreach (int next in board.Adjacent[tile])
+                {
+                    if (seen[next] >= 0 || occupied[next]) { continue; }
+                    seen[next] = seen[tile] + 1;
+                    queue.Enqueue(next);
+                }
+            }
+            return Never;
+        }
+
+        private double FigureValue(BotGameState state, BotFigure figure, int turnsToGoal)
+        {
+            if (figure.Spawnable) { return W.Rock; }
+            if (board.NameHasInfirmary[figure.Tile]) { return 0; }
+
+            double value = W.Figure + W.Health * Math.Max(0, figure.Hp) / Math.Max(1, figure.MaxHp);
+
+            value += W.TurnsToGoal * Math.Max(0, 6 - turnsToGoal);
+            int distance = DistanceToGoal(figure);
+            if (distance < Far) { value += W.StepToGoal * Math.Max(0, 12 - distance); }
+
+            for (int i = 0; i < figure.Buffs.Count; i++)
+            {
+                int stacks = figure.Buffs.ValueAt(i);
+                value += (figure.Buffs.KeyAt(i) == (int)SE.Lifesteal ? W.LifestealStack : W.BuffStack) * stacks;
+            }
+            for (int i = 0; i < figure.Debuffs.Count; i++)
+            {
+                if (figure.Debuffs.KeyAt(i) == (int)SE.Wait) { value -= W.WaitPenalty; }
+                else { value -= W.DebuffStack * figure.Debuffs.ValueAt(i); }
+            }
+            for (int slot = 0; slot < 3; slot++)
+            {
+                if (figure.Moves[slot] != null) { value -= W.CooldownTurn * figure.GetCooldown(slot); }
+            }
+            return value;
+        }
+
+        // Pushback: send the enemy figure as far from the goal it's heading for as possible
+        public int PushAway(BotGameState state, BotFigure pushed, List<int> options, int chooserPlayer)
+        {
+            int best = options[0];
+            int bestDistance = -1;
+            foreach (int tile in options)
+            {
+                int distance = distanceToGoal[pushed.Owner][tile];
+                if (distance > bestDistance) { best = tile; bestDistance = distance; }
+            }
+            return best;
+        }
+    }
+}

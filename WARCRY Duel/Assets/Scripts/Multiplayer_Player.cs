@@ -392,6 +392,28 @@ public class Multiplayer_Player : NetworkBehaviour
     }
 
     /// <summary>
+    /// Uses one of the bot's External Moves, through the same checks as a player's taps:
+    /// hitObject is the figure or tile it's used on (null for Heat Siphon). Server only.
+    /// Returns whether the move was used.
+    /// </summary>
+    public bool BotUseExternalMove(Figurine figure, string moveName, GameObject hitObject)
+    {
+        if (!IsServer || !IsBot || playerID != (int)Multiplayer_GameManager.Instance.GameBattleState || figure.Team != playerTeam)
+        {
+            return false;
+        }
+
+        selectedFigurine = figure;
+        if (!GetComponent<MoveManager>().BotUseExternalMove(moveName)) { return false; }
+
+        // Heat Siphon completes by itself
+        if (activeExternalMove != moveName) { return Multiplayer_GameManager.Instance.ExternalMoveUsedThisTurn; }
+
+        CompleteExternalMove(hitObject);
+        return Multiplayer_GameManager.Instance.ExternalMoveUsedThisTurn;
+    }
+
+    /// <summary>
     /// Picks the bot's tile for a move effect such as Pushback. Server only.
     /// </summary>
     public void BotCompleteMoveEffect(Tile tile)

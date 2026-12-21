@@ -58,6 +58,7 @@ public class Figurine : NetworkBehaviour
     [SerializeField] private List<Tile>[] possiblePositions;
 
     [SerializeField] private bool isMoving = false;
+    public bool IsMoving { get { return isMoving; } }
     [SerializeField] public bool isDefeated = false;
 
     [SerializeField] private Quaternion originalRotation;

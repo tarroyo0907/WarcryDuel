@@ -1,24 +1,33 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 using UnityEngine;
 
+using WarcryBot;
+
 using static Multiplayer_GameManager;
 
-// Plays the bot's side of an offline match. For now every choice is random among the
-// legal ones, except that it takes the goal when it can reach it.
+// Plays the bot's side of an offline match (level 1). Each step it copies the live game into
+// the bot's model, tries every legal whole turn there (on a background thread, so the game
+// keeps running), plays the first action of the best one, then looks again from the new
+// position. In a fight it mixes its moves at random in the proportions that do best against
+// any reply, without looking at what the player picked.
 public class BotController : MonoBehaviour
 {
     private const float ThinkingTime = 1.5f;
-    private const float PauseAfterMove = 0.75f;
+    private const float PauseAfterAction = 0.75f;
     private const float MoveTimeout = 10f;
     private const float CombatTimeout = 60f;
     private const float MinMovePickTime = 1f;
     private const float MaxMovePickTime = 2.5f;
-    private const string TargetGoal = "PlayerOneGoalSpace";
+    private const int MaxStepsPerTurn = 5;
     private static readonly string[] MoveButtons = { "Move1Button", "Move2Button", "Move3Button" };
 
     private Multiplayer_Player player;
+    private BotEvaluator evaluator;
+    private BotPlanner planner;
 
     private void Awake()
     {
@@ -35,6 +44,13 @@ public class BotController : MonoBehaviour
         Multiplayer_GameManager.OnInitiateMoveEffect -= MoveEffectStarted;
     }
 
+    private void EnsurePlanner(BotBoard board)
+    {
+        if (planner != null) { return; }
+        evaluator = new BotEvaluator(board);
+        planner = new BotPlanner(player.playerID, evaluator, Environment.TickCount);
+    }
+
     #region Turns
     private void TurnChanged(MultiplayerBattleState previousState, MultiplayerBattleState newState)
     {
@@ -44,169 +60,245 @@ public class BotController : MonoBehaviour
     private IEnumerator TakeTurn()
     {
         yield return new WaitForSeconds(ThinkingTime);
-        if (!IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState)) { yield break; }
 
-        Figurine movedFigure = null;
-        bool stoppedMoving = false;
-        Figurine.FigurineHandler handler = figure => { if (figure == movedFigure) { stoppedMoving = true; } };
-        Figurine.OnStopMoving += handler;
+        // Set when the game refuses a step the model allowed, so the bot doesn't retry it
+        bool externalBlocked = false;
+        bool moveBlocked = false;
 
-        movedFigure = MoveRandomFigure();
-        if (movedFigure != null)
+        for (int step = 0; step < MaxStepsPerTurn; step++)
         {
-            float startTime = Time.time;
-            yield return new WaitUntil(() => stoppedMoving || Time.time - startTime > MoveTimeout);
-            yield return new WaitForSeconds(PauseAfterMove);
-        }
-        Figurine.OnStopMoving -= handler;
+            if (!IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) || IsGameOver()) { yield break; }
 
-        // Moving onto the goal ends the match
-        if (!IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState)) { yield break; }
+            BotGameState state = BotSnapshot.Capture();
+            if (externalBlocked) { state.ExternalUsed = true; }
+            if (moveBlocked) { state.MovementTurns = 0; }
+            EnsurePlanner(state.Board);
 
-        // A fight ends the turn by itself once it's over
-        if (AttackRandomTarget())
-        {
-            float startTime = Time.time;
-            yield return new WaitUntil(() => !IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) ||
-                                             Time.time - startTime > CombatTimeout);
-            yield break;
-        }
-
-        PlayerUI.EndTurnOnServer();
-    }
-
-    // Returns the figure that started moving, or null if the bot had no legal move
-    private Figurine MoveRandomFigure()
-    {
-        List<(Figurine figure, Tile tile)> moves = new List<(Figurine, Tile)>();
-        foreach (Figurine figure in BotFigures())
-        {
-            if (figure.IsWaiting) { continue; }
-
-            List<Tile>[] reachable = figure.GetPossiblePositions();
-            if (reachable == null) { continue; }
-
-            foreach (List<Tile> tiles in reachable)
+            Task<BotTurnPlan> thinking = Task.Run(() => planner.BestTurn(state));
+            yield return new WaitUntil(() => thinking.IsCompleted);
+            if (thinking.IsFaulted || thinking.Result == null || thinking.Result.Actions.Count == 0)
             {
-                foreach (Tile tile in tiles)
-                {
-                    if (tile.name == TargetGoal && player.BotMoveFigure(figure, tile)) { return figure; }
-                    if (!moves.Contains((figure, tile))) { moves.Add((figure, tile)); }
-                }
+                Debug.LogError($"[Bot] Planning failed: {thinking.Exception}");
+                break;
+            }
+
+            BotTurnPlan plan = thinking.Result;
+            BotAction action = plan.Actions[0];
+            Debug.Log($"[Bot] Plan: {plan}");
+
+            switch (action.Type)
+            {
+                case BotAction.Kind.External:
+                    if (!UseExternal(action))
+                    {
+                        Debug.LogWarning($"[Bot] The game refused {action}");
+                        externalBlocked = true;
+                        continue;
+                    }
+                    yield return WaitForBoardToSettle();
+                    break;
+
+                case BotAction.Kind.Move:
+                    Figurine figure = FindFigurine(action.Figure);
+                    bool stoppedMoving = false;
+                    Figurine.FigurineHandler handler = moved => { if (moved == figure) { stoppedMoving = true; } };
+                    Figurine.OnStopMoving += handler;
+                    bool moved = figure != null && player.BotMoveFigure(figure, BotSnapshot.TileAt(action.Tile));
+                    if (moved)
+                    {
+                        float startTime = Time.time;
+                        yield return new WaitUntil(() => stoppedMoving || Time.time - startTime > MoveTimeout);
+                    }
+                    Figurine.OnStopMoving -= handler;
+                    if (!moved)
+                    {
+                        Debug.LogWarning($"[Bot] The game refused {action}");
+                        moveBlocked = true;
+                        continue;
+                    }
+                    yield return WaitForBoardToSettle();
+                    break;
+
+                case BotAction.Kind.Attack:
+                    Figurine attacker = FindFigurine(action.Figure);
+                    Figurine target = FindFigurine(action.Target);
+                    if (attacker != null && target != null && player.BotAttack(attacker, target))
+                    {
+                        // A fight ends the turn by itself once it's over
+                        float startTime = Time.time;
+                        yield return new WaitUntil(() => !IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) ||
+                                                         Time.time - startTime > CombatTimeout);
+                        yield break;
+                    }
+                    Debug.LogWarning($"[Bot] The game refused {action}");
+                    PlayerUI.EndTurnOnServer();
+                    yield break;
+
+                default:
+                    PlayerUI.EndTurnOnServer();
+                    yield break;
             }
         }
 
-        // Try in random order, in case the server rejects one
-        while (moves.Count > 0)
-        {
-            int index = Random.Range(0, moves.Count);
-            (Figurine figure, Tile tile) = moves[index];
-            if (player.BotMoveFigure(figure, tile)) { return figure; }
-            moves.RemoveAt(index);
-        }
-        return null;
+        if (IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) && !IsGameOver()) { PlayerUI.EndTurnOnServer(); }
     }
 
-    // Returns true if a fight started
-    private bool AttackRandomTarget()
+    private bool UseExternal(BotAction action)
     {
-        if (!Multiplayer_GameManager.Instance.CanAttack) { return false; }
+        Figurine figure = FindFigurine(action.Figure);
+        if (figure == null) { return false; }
 
-        List<(Figurine figure, Figurine target)> attacks = new List<(Figurine, Figurine)>();
-        foreach (Figurine figure in BotFigures())
+        GameObject hitObject = null;
+        if (action.Target != null)
         {
-            if (figure.CurrentSpacePos.name.Contains("Bench")) { continue; }
-
-            foreach (GameObject target in figure.GetPossibleTargets())
-            {
-                attacks.Add((figure, target.GetComponent<Figurine>()));
-            }
+            Figurine target = FindFigurine(action.Target);
+            if (target == null) { return false; }
+            hitObject = target.gameObject;
+        }
+        else if (action.Tile >= 0)
+        {
+            hitObject = BotSnapshot.TileAt(action.Tile).gameObject;
         }
 
-        while (attacks.Count > 0)
-        {
-            int index = Random.Range(0, attacks.Count);
-            (Figurine figure, Figurine target) = attacks[index];
-            if (player.BotAttack(figure, target)) { return true; }
-            attacks.RemoveAt(index);
-        }
-        return false;
+        return player.BotUseExternalMove(figure, action.Figure.Moves[action.Slot].Name, hitObject);
     }
 
-    private List<Figurine> BotFigures()
+    // Waits for knocked-out figures to reach the infirmary and the bench to shuffle down
+    private IEnumerator WaitForBoardToSettle()
     {
-        List<Figurine> figures = new List<Figurine>();
-        foreach (Figurine figure in FindObjectsByType<Figurine>(FindObjectsSortMode.None))
+        yield return new WaitForSeconds(PauseAfterAction);
+        float startTime = Time.time;
+        while (Time.time - startTime < MoveTimeout)
         {
-            if (figure.Team == player.playerTeam && figure.CurrentSpacePos != null &&
-                !figure.CurrentSpacePos.name.Contains("Infirmary"))
+            bool anyMoving = false;
+            foreach (Figurine figurine in FindObjectsByType<Figurine>(FindObjectsSortMode.None))
             {
-                figures.Add(figure);
+                if (figurine.IsMoving) { anyMoving = true; break; }
             }
+            if (!anyMoving) { yield break; }
+            yield return new WaitForSeconds(0.25f);
         }
-        return figures;
+    }
+
+    private static Figurine FindFigurine(BotFigure figure)
+    {
+        GameObject gameObject = GameObject.Find(figure.ObjectName);
+        return gameObject != null ? gameObject.GetComponent<Figurine>() : null;
+    }
+
+    private static bool IsGameOver()
+    {
+        return !string.IsNullOrEmpty(Multiplayer_GameManager.Instance.gameWinner);
     }
     #endregion
 
     #region Combat
     private void BattleStarted(Multiplayer_Player attacker)
     {
-        StartCoroutine(PickCombatMove());
+        StartCoroutine(PickCombatMove(attacker));
     }
 
-    private IEnumerator PickCombatMove()
+    private IEnumerator PickCombatMove(Multiplayer_Player attackingPlayer)
     {
-        // Wait a moment, like a player reading the battle screen. The bot only looks at
-        // its own figure: the server already holds the human's choice, so reading it
-        // would be cheating.
-        yield return new WaitForSeconds(Random.Range(MinMovePickTime, MaxMovePickTime));
+        // Read the fight before anything changes, then wait a moment like a player reading
+        // the battle screen. The bot never looks at the player's pick.
+        BotGameState state = BotSnapshot.Capture();
+        state.CanAttack = true;     // the fight has already used up the attack
+        EnsurePlanner(state.Board);
+
+        BotFigure attacker = attackingPlayer.playerBattleFigure != null ? state.FindFigure(attackingPlayer.playerBattleFigure.name) : null;
+        BotFigure defender = attackingPlayer.enemyBattleFigure != null ? state.FindFigure(attackingPlayer.enemyBattleFigure.name) : null;
+
+        Task<(List<int> slots, double[] odds)> thinking = null;
+        if (attacker != null && defender != null)
+        {
+            thinking = Task.Run(() =>
+            {
+                planner.FightValue(state, attacker, defender, out (List<int> slots, double[] odds) mix);
+                return mix;
+            });
+        }
+
+        yield return new WaitForSeconds(UnityEngine.Random.Range(MinMovePickTime, MaxMovePickTime));
+        if (thinking != null) { yield return new WaitUntil(() => thinking.IsCompleted); }
 
         // Set already when its figure can't fight
         if (player.combatMove != null || player.playerBattleFigure == null) { yield break; }
 
-        Figurine figure = player.playerBattleFigure;
-        FigurineMove[] moves = { figure.move1, figure.move2, figure.move3 };
-        List<string> usable = new List<string>();
-        for (int i = 0; i < moves.Length; i++)
+        int slot = -1;
+        if (thinking != null && !thinking.IsFaulted && thinking.Result.slots != null)
         {
-            FigurineMove move = moves[i];
-            if (figure.CanUseInFight(move))
-            {
-                usable.Add(MoveButtons[i]);
-            }
+            (List<int> slots, double[] odds) mix = thinking.Result;
+            slot = planner.PickSlot(mix);
+            Debug.Log($"[Bot] Fight mix: {DescribeMix(player.playerBattleFigure, mix)} -> {MoveButtons[slot]}");
+        }
+        else
+        {
+            if (thinking != null && thinking.IsFaulted) { Debug.LogError($"[Bot] Fight planning failed: {thinking.Exception}"); }
+            slot = RandomUsableSlot(player.playerBattleFigure);
         }
 
-        if (usable.Count == 0)
+        if (slot < 0)
         {
-            Debug.LogWarning($"[Bot] {figure.name} has no usable combat move");
+            Debug.LogWarning($"[Bot] {player.playerBattleFigure.name} has no usable combat move");
             yield break;
         }
 
-        FindFirstObjectByType<BattleUI>().SelectMoveForBot(player, usable[Random.Range(0, usable.Count)]);
+        FindFirstObjectByType<BattleUI>().SelectMoveForBot(player, MoveButtons[slot]);
+    }
+
+    private static string DescribeMix(Figurine figure, (List<int> slots, double[] odds) mix)
+    {
+        FigurineMove[] moves = { figure.move1, figure.move2, figure.move3 };
+        List<string> parts = new List<string>();
+        for (int i = 0; i < mix.slots.Count; i++) { parts.Add($"{moves[mix.slots[i]].moveName} {mix.odds[i]:P0}"); }
+        return string.Join(", ", parts);
+    }
+
+    private static int RandomUsableSlot(Figurine figure)
+    {
+        FigurineMove[] moves = { figure.move1, figure.move2, figure.move3 };
+        List<int> usable = new List<int>();
+        for (int i = 0; i < moves.Length; i++)
+        {
+            if (figure.CanUseInFight(moves[i])) { usable.Add(i); }
+        }
+        return usable.Count == 0 ? -1 : usable[UnityEngine.Random.Range(0, usable.Count)];
     }
 
     private void MoveEffectStarted(FigurineEffect.MoveEffects moveEffect)
     {
-        if ((int)Multiplayer_GameManager.Instance.MoveEffectState == OfflineMatch.BotPlayerID)
+        if ((int)Multiplayer_GameManager.Instance.MoveEffectState == player.playerID)
         {
             StartCoroutine(PickMoveEffectTile());
         }
     }
 
+    // Pushback: send the enemy figure as far from the goal it's heading for as possible
     private IEnumerator PickMoveEffectTile()
     {
         yield return new WaitForSeconds(ThinkingTime);
 
-        // Pushback: the bot picks where the enemy figure is pushed
-        List<Tile>[] reachable = player.enemyBattleFigure.GetPossiblePositions();
+        Figurine pushed = player.enemyBattleFigure;
+        List<Tile>[] reachable = pushed != null ? pushed.GetPossiblePositions() : null;
         if (reachable == null || reachable[0].Count == 0) { yield break; }
 
-        player.BotCompleteMoveEffect(reachable[0][Random.Range(0, reachable[0].Count)]);
+        EnsurePlanner(BotSnapshot.GetBoard());
+        int pushedOwner = pushed.Team == "Player 1" ? 1 : 2;
+        Tile best = reachable[0][0];
+        int bestDistance = -1;
+        foreach (Tile tile in reachable[0])
+        {
+            int distance = evaluator.DistanceToGoal(pushedOwner, BotSnapshot.IndexOf(tile));
+            if (distance > bestDistance) { best = tile; bestDistance = distance; }
+        }
+        player.BotCompleteMoveEffect(best);
     }
     #endregion
 
-    private static bool IsBotTurn(MultiplayerBattleState state)
+    // Uses the player's own ID, so two bots can play each other
+    private bool IsBotTurn(MultiplayerBattleState state)
     {
-        return (int)state == OfflineMatch.BotPlayerID;
+        return (int)state == player.playerID;
     }
 }

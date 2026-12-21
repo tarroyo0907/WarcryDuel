@@ -310,6 +310,19 @@ public class MoveManager : NetworkBehaviour
         }
     }
 
+    // The bot's tap on an External Move button: the same checks, run on the server. Server only.
+    public bool BotUseExternalMove(string selectedExternalMove)
+    {
+        if (!IsServer || !CanUseExternalMove(selectedExternalMove)) { return false; }
+
+        localPlayer.activeExternalMove = selectedExternalMove;
+        if (!localPlayer.CheckAutomaticExternalMoves(selectedExternalMove))
+        {
+            UseExternalMoveClientRpc(selectedExternalMove, localPlayer.SelectedFigurine.name);
+        }
+        return true;
+    }
+
     // The same rules PlayerUI.DisplayExternalMove uses to show the button
     private bool CanUseExternalMove(string moveName)
     {
