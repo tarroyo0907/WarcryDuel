@@ -161,6 +161,7 @@ namespace WarcryBot
         private bool IsBusy()
         {
             if (gameManager.MoveEffectState != Multiplayer_GameManager.MoveEffectStateEnum.INACTIVE || gameManager.waitingForCompletedMoveEffect) { return true; }
+            if (SectionManager.IsInfirmaryAnimating) { return true; }
             if (gameManager.player1.combatMove != null || gameManager.player2.combatMove != null) { return true; }
             foreach (Figurine figurine in FindObjectsByType<Figurine>(FindObjectsSortMode.None))
             {
@@ -367,6 +368,7 @@ namespace WarcryBot
         private IEnumerator PickPushTile()
         {
             yield return new WaitForSeconds(0.5f);
+            while (SectionManager.IsInfirmaryAnimating) { yield return null; }
             Multiplayer_Player chooser = gameManager.MoveEffectState == Multiplayer_GameManager.MoveEffectStateEnum.PLAYERONE
                 ? gameManager.player1 : gameManager.player2;
             List<Tile>[] positions = chooser.enemyBattleFigure != null ? chooser.enemyBattleFigure.GetPossiblePositions() : null;

@@ -67,6 +67,8 @@ public class BotController : MonoBehaviour
 
         for (int step = 0; step < MaxStepsPerTurn; step++)
         {
+            // Nothing happens while knocked-out figures walk to the infirmary
+            yield return new WaitUntil(() => !SectionManager.IsInfirmaryAnimating);
             if (!IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) || IsGameOver()) { yield break; }
 
             BotGameState state = BotSnapshot.Capture();
@@ -131,6 +133,7 @@ public class BotController : MonoBehaviour
                         yield break;
                     }
                     Debug.LogWarning($"[Bot] The game refused {action}");
+                    yield return new WaitUntil(() => !SectionManager.IsInfirmaryAnimating);
                     PlayerUI.EndTurnOnServer();
                     yield break;
 
@@ -140,6 +143,7 @@ public class BotController : MonoBehaviour
             }
         }
 
+        yield return new WaitUntil(() => !SectionManager.IsInfirmaryAnimating);
         if (IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) && !IsGameOver()) { PlayerUI.EndTurnOnServer(); }
     }
 
@@ -170,7 +174,7 @@ public class BotController : MonoBehaviour
         float startTime = Time.time;
         while (Time.time - startTime < MoveTimeout)
         {
-            bool anyMoving = false;
+            bool anyMoving = SectionManager.IsInfirmaryAnimating;
             foreach (Figurine figurine in FindObjectsByType<Figurine>(FindObjectsSortMode.None))
             {
                 if (figurine.IsMoving) { anyMoving = true; break; }
@@ -278,6 +282,7 @@ public class BotController : MonoBehaviour
     private IEnumerator PickMoveEffectTile()
     {
         yield return new WaitForSeconds(ThinkingTime);
+        yield return new WaitUntil(() => !SectionManager.IsInfirmaryAnimating);
 
         Figurine pushed = player.enemyBattleFigure;
         List<Tile>[] reachable = pushed != null ? pushed.GetPossiblePositions() : null;

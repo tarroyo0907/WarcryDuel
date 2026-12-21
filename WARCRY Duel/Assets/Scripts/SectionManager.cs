@@ -15,6 +15,13 @@ public class SectionManager : NetworkBehaviour
 
     public static event InfirmaryDelegate OnSendUnitsToInfirmary;
 
+    // Knocked-out figures walking to the infirmary and the bench shuffling down. Nobody moves,
+    // attacks, uses an External Move or ends the turn until this is over, so players can see
+    // what happened. Every peer runs the animation, so each can check this locally.
+    private static SectionManager instance;
+    private int infirmaryAnimations;
+    public static bool IsInfirmaryAnimating { get { return instance != null && instance.infirmaryAnimations > 0; } }
+
     #region Data Fields
     // Data Fields
     [SerializeField] private List<Figurine> defeatedFigurines = new List<Figurine>();
@@ -24,6 +31,7 @@ public class SectionManager : NetworkBehaviour
     // Start is called before the first frame update
     void Start()
     {
+        instance = this;
         Figurine.DefeatedEvent += FigureDefeated;
         Figurine.OnDefeatedByStatusEffect += SendUnitsToInfirmary;
         Multiplayer_GameManager.EndCombatEvent += SendUnitsToInfirmary;
@@ -90,6 +98,19 @@ public class SectionManager : NetworkBehaviour
     /// <param name="figurine"> Figurine to send to Infirmary.</param>
     IEnumerator SendToInfirmary(Figurine figurine)
     {
+        infirmaryAnimations++;
+        try
+        {
+            yield return SendToInfirmaryAnimated(figurine);
+        }
+        finally
+        {
+            infirmaryAnimations--;
+        }
+    }
+
+    private IEnumerator SendToInfirmaryAnimated(Figurine figurine)
+    {
         const int FigureBenchCount = 8;
         figurine.currentHealth = figurine.totalHealth;
         figurine.healthBar.value = figurine.currentHealth;
@@ -153,7 +174,7 @@ public class SectionManager : NetworkBehaviour
             StartCoroutine(move.unit.MoveFigure(move.from, move.to, 3f));
             yield return new WaitForSeconds(1f);
         }
-        StartCoroutine(figurine.MoveFigure(startingTile, endingTile, 3f));
+        yield return StartCoroutine(figurine.MoveFigure(startingTile, endingTile, 3f));
     }
 
     [ClientRpc]

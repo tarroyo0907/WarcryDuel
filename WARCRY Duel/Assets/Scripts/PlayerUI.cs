@@ -187,6 +187,9 @@ public class PlayerUI : NetworkBehaviour
     // Update is called once per frame
     void Update()
     {
+        // Greyed out while knocked-out figures walk to the infirmary
+        if (EndTurnButton != null) { EndTurnButton.interactable = !SectionManager.IsInfirmaryAnimating; }
+
         // Don't calculate if the network session isn't running
         if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsListening) return;
 
@@ -457,6 +460,9 @@ public class PlayerUI : NetworkBehaviour
 
     public void OnEndTurnButtonClick()
     {
+        // Not until knocked-out figures have reached the infirmary
+        if (SectionManager.IsInfirmaryAnimating) { return; }
+
         EndTurnServerRpc();
 
         EndTurnButton.gameObject.SetActive(false);
@@ -476,6 +482,14 @@ public class PlayerUI : NetworkBehaviour
     [ServerRpc(RequireOwnership = false)]
     private void EndTurnServerRpc(ServerRpcParams serverRpcParams = default)
     {
+        // A client only sends this once its own infirmary animation is over, but the server's
+        // copy can still be running: wait for it rather than drop the request
+        StartCoroutine(EndTurnAfterInfirmary());
+    }
+
+    private IEnumerator EndTurnAfterInfirmary()
+    {
+        while (SectionManager.IsInfirmaryAnimating) { yield return null; }
         OnEndTurn?.Invoke();
     }
 

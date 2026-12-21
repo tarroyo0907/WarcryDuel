@@ -123,7 +123,7 @@ public class Multiplayer_Player : NetworkBehaviour
         if (!IsLocalHuman) { return; }
 
         // Checks if player touches the screen or clicks the mouse
-        if ((Input.GetMouseButtonDown(0) || Input.touchCount > 0) && canInteract)
+        if ((Input.GetMouseButtonDown(0) || Input.touchCount > 0) && canInteract && !SectionManager.IsInfirmaryAnimating)
         {
             PlayerInteract();
         }
@@ -163,7 +163,7 @@ public class Multiplayer_Player : NetworkBehaviour
         // Checks if it's the clients turn
         ulong senderClientID = serverRpcParams.Receive.SenderClientId;
         GameObject hit = GameObject.Find(hitName);
-        if (hit == null)
+        if (hit == null || SectionManager.IsInfirmaryAnimating)
         {
             return;
         }
@@ -382,7 +382,7 @@ public class Multiplayer_Player : NetworkBehaviour
     public bool BotAttack(Figurine figure, Figurine target)
     {
         if (!IsServer || !IsBot || playerID != (int)Multiplayer_GameManager.Instance.GameBattleState ||
-            !Multiplayer_GameManager.Instance.CanAttack || figure.Team != playerTeam)
+            !Multiplayer_GameManager.Instance.CanAttack || figure.Team != playerTeam || SectionManager.IsInfirmaryAnimating)
         {
             return false;
         }
@@ -418,7 +418,7 @@ public class Multiplayer_Player : NetworkBehaviour
     /// </summary>
     public void BotCompleteMoveEffect(Tile tile)
     {
-        if (!IsServer || !IsBot) { return; }
+        if (!IsServer || !IsBot || SectionManager.IsInfirmaryAnimating) { return; }
 
         CompleteMoveEffect(tile.gameObject);
     }
@@ -428,7 +428,8 @@ public class Multiplayer_Player : NetworkBehaviour
     /// </summary>
     public bool BotMoveFigure(Figurine figure, Tile tile)
     {
-        if (!IsServer || !IsBot || playerID != (int)Multiplayer_GameManager.Instance.GameBattleState)
+        if (!IsServer || !IsBot || playerID != (int)Multiplayer_GameManager.Instance.GameBattleState ||
+            SectionManager.IsInfirmaryAnimating)
         {
             return false;
         }

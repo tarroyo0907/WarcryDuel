@@ -329,8 +329,10 @@ public class MoveManager : NetworkBehaviour
         Multiplayer_GameManager gameManager = Multiplayer_GameManager.Instance;
         Figurine figure = localPlayer.SelectedFigurine;
 
-        // A player only gets one External Move use per turn, and only on their own turn
-        if (gameManager.ExternalMoveUsedThisTurn || localPlayer.playerID != (int)gameManager.GameBattleState)
+        // A player only gets one External Move use per turn, and only on their own turn,
+        // once the infirmary animation is over
+        if (gameManager.ExternalMoveUsedThisTurn || localPlayer.playerID != (int)gameManager.GameBattleState ||
+            SectionManager.IsInfirmaryAnimating)
         {
             return false;
         }
