@@ -132,6 +132,7 @@ namespace WarcryBot
         public int Hp, MaxHp, Atk, Def, Mp;
         public bool Spawnable, AbleToFight, Defeated, LifestealAbility;
         public bool TeamUnit;           // in its player's PlayerTeamUnits, so its cooldowns tick
+        public int WaitGainedTurn;      // Figurine.waitGainedTurn
 
         public BotMove[] Moves;         // move1..move3
         public int[] CooldownKey;       // moveCooldowns is keyed by move asset: slots holding the same move share one entry

@@ -139,6 +139,7 @@ public class SectionManager : NetworkBehaviour
             if (move.from.name == "Infirmary")
             {
                 move.unit.debuffs[FigurineEffect.StatusEffects.Wait] = GameRules.WaitStacksOnLeavingInfirmary;
+                move.unit.waitGainedTurn = Multiplayer_GameManager.Instance.currentTurn;
             }
             move.unit.CurrentSpacePos = move.to.gameObject;
         }

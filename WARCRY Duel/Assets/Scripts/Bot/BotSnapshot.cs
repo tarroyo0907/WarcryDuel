@@ -149,6 +149,7 @@ namespace WarcryBot
             figure.Owner = int.Parse(figurine.Team.Replace("Player ", ""));
             figure.Hp = figurine.currentHealth;
             figure.Defeated = figurine.isDefeated;
+            figure.WaitGainedTurn = figurine.waitGainedTurn;
 
             figure.Tile = IndexOf(figurine.CurrentSpacePos.GetComponent<Tile>());
 
@@ -350,6 +351,10 @@ namespace WarcryBot
                 if (buffsA != buffsB) { diffs.Add($"{who}: buffs [{buffsA}] vs [{buffsB}]"); }
                 string debuffsA = Effects(guess.Debuffs), debuffsB = Effects(real.Debuffs);
                 if (debuffsA != debuffsB) { diffs.Add($"{who}: debuffs [{debuffsA}] vs [{debuffsB}]"); }
+                if (real.HasDebuff(FigurineEffect.StatusEffects.Wait) && guess.WaitGainedTurn != real.WaitGainedTurn)
+                {
+                    diffs.Add($"{who}: Wait gained on turn {guess.WaitGainedTurn} vs {real.WaitGainedTurn}");
+                }
                 for (int slot = 0; slot < 3; slot++)
                 {
                     if (guess.GetCooldown(slot) != real.GetCooldown(slot))

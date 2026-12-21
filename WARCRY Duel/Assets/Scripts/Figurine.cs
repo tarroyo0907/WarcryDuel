@@ -67,6 +67,9 @@ public class Figurine : NetworkBehaviour
 
 
     public Dictionary<FigurineMove, int> moveCooldowns;
+
+    // Multiplayer_GameManager.currentTurn when this figure last gained Wait (GameRules.WaitWearsOff)
+    public int waitGainedTurn;
     #endregion
 
     #region Properties
@@ -283,6 +286,13 @@ public class Figurine : NetworkBehaviour
 
         // Decrements the Status Effect Stack by 1
         if (FigurineEffect.PersistentEffects.Contains(statusEffect))
+        {
+            yield break;
+        }
+
+        // Wait stays until its owner's next turn has ended
+        if (statusEffect == FigurineEffect.StatusEffects.Wait &&
+            !GameRules.WaitWearsOff(Multiplayer_GameManager.Instance.currentTurn, waitGainedTurn))
         {
             yield break;
         }

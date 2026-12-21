@@ -36,12 +36,17 @@ public static class GameRules
     // Decay knocks the figure out on the tick that takes its last stack
     public static bool DecayKnocksOut(int decayStacks) { return decayStacks - 1 == 0; }
 
-    // A unit leaving the infirmary gets Wait 2. The tick at the start of its owner's next turn
-    // takes it to 1, which blocks movement for that whole turn; the tick after removes it.
-    // Giving it during the owner's own turn doesn't block the rest of that turn.
-    public const int WaitStacksOnLeavingInfirmary = 2;
+    // A unit leaving the infirmary gets 1 stack of Wait, and can't move while it has any.
+    public const int WaitStacksOnLeavingInfirmary = 1;
 
-    public static bool WaitBlocksMovement(int waitStacks) { return waitStacks == 1; }
+    public static bool WaitBlocksMovement(int waitStacks) { return waitStacks >= 1; }
+
+    // Wait stays until its owner's next turn has ended. Effects tick at the start of the
+    // owner's turn, so a Wait stack only comes off at a turn start once its owner has had a
+    // whole turn since gaining it: more than two turns after the turn it was gained in.
+    // Gained on the opponent's turn g, it blocks turn g+1 and comes off at g+3; gained on the
+    // owner's own turn g, it blocks g+2 and comes off at g+4.
+    public static bool WaitWearsOff(int currentTurn, int gainedTurn) { return currentTurn - gainedTurn > 2; }
 
     public static bool WaitBlocksMovement(Dictionary<FigurineEffect.StatusEffects, int> debuffs)
     {
@@ -50,6 +55,10 @@ public static class GameRules
     #endregion
 
     #region Fights
+    // Growing Flames hits the burned figure's teammates next to it for twice the base attack
+    // (no Attack Up) of the figure that used it
+    public static int GrowingFlamesSplashDamage(int userAttackStat) { return (int)(userAttackStat * 2.0f); }
+
     // The moves a figure can pick in a fight: off cooldown, not Passive or External, and
     // Deceptive Energy only with Lifesteal stacks to spend
     public static bool CanUseInFight(FigurineMove.moveTypes moveType, string moveName, int cooldown, int lifestealStacks)

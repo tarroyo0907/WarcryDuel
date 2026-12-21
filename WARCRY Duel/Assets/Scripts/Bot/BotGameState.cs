@@ -222,7 +222,11 @@ namespace WarcryBot
                 BotFigure unit = units[i];
                 if (unit == null) { continue; }
                 int slot = emptySlot + 1 + i;
-                if (Board.Names[bench[slot]] == "Infirmary") { unit.Debuffs.Set((int)SE.Wait, GameRules.WaitStacksOnLeavingInfirmary); }
+                if (Board.Names[bench[slot]] == "Infirmary")
+                {
+                    unit.Debuffs.Set((int)SE.Wait, GameRules.WaitStacksOnLeavingInfirmary);
+                    unit.WaitGainedTurn = TurnNumber;
+                }
                 unit.Tile = bench[slot - 1];
             }
             figure.Tile = bench[benchCount - 1];
@@ -299,8 +303,11 @@ namespace WarcryBot
             if (!UsableFightMoves(attacker).Contains(attackerSlot) || !UsableFightMoves(defender).Contains(defenderSlot)) { return false; }
 
             ResolveClash(attacker, defender, attackerSlot, defenderSlot);
+
+            // Where each stood before a knockout moves it (Growing Flames splashes from there)
+            int attackerTile = attacker.Tile, defenderTile = defender.Tile;
             SendUnitsToInfirmary();                     // EndCombatEvent
-            ResolveMoveEffects(attacker, defender, chooser);
+            ResolveMoveEffects(attacker, defender, attackerTile, defenderTile, chooser);
             if (!IsOver) { ChangeTurn(false); }
             return true;
         }
@@ -426,7 +433,7 @@ namespace WarcryBot
 
         // Multiplayer_GameManager.InitiatingMoveEffects: the attacker's queue first, then the
         // defender's, each effect removed from its own queue once handled
-        private void ResolveMoveEffects(BotFigure attacker, BotFigure defender, PushChooser chooser)
+        private void ResolveMoveEffects(BotFigure attacker, BotFigure defender, int attackerTile, int defenderTile, PushChooser chooser)
         {
             for (int pass = 0; pass < 2; pass++)
             {
@@ -455,7 +462,7 @@ namespace WarcryBot
                     }
                     else if (effect == (int)ME.GrowingFlames)
                     {
-                        GrowingFlamesSplash(battleFigure, user, attacker);
+                        GrowingFlamesSplash(pass == 0 ? attackerTile : defenderTile, user);
                     }
                     queue.Remove(effect);
                 }
@@ -463,14 +470,13 @@ namespace WarcryBot
         }
 
         // Multiplayer_GameManager.GrowingFlamesMoveEffect: hits the burned figure's teammates
-        // next to it, for twice the attacking player's figure's base attack (not the user's)
-        private void GrowingFlamesSplash(BotFigure center, BotFigure user, BotFigure turnAttacker)
+        // next to the tile it stood on at the end of the fight, even if the hit knocked it out
+        private void GrowingFlamesSplash(int centerTile, BotFigure user)
         {
-            // No splash from a target that the hit knocked out into the infirmary
-            if (center.Removed || Board.ParentHasBench[center.Tile]) { return; }
+            if (centerTile < 0) { return; }
 
             List<BotFigure> hit = new List<BotFigure>();
-            foreach (int tile in Board.Adjacent[center.Tile])
+            foreach (int tile in Board.Adjacent[centerTile])
             {
                 foreach (BotFigure figure in Figures)
                 {
@@ -481,7 +487,7 @@ namespace WarcryBot
 
             foreach (BotFigure figure in hit)
             {
-                figure.Incoming.Damage += (int)(turnAttacker.Atk * 2.0f);
+                figure.Incoming.Damage += GameRules.GrowingFlamesSplashDamage(user.Atk);
                 if (!figure.Incoming.EnemyDebuffs.Add((int)SE.Burn, 2)) { return; }
                 TakeEffect(figure);
             }
@@ -566,6 +572,7 @@ namespace WarcryBot
                         break;
                 }
                 if (IsPersistent(effect)) { continue; }
+                if (effect == (int)SE.Wait && !GameRules.WaitWearsOff(TurnNumber, figure.WaitGainedTurn)) { continue; }
                 int stacks = figure.Debuffs.Get(effect) - 1;
                 if (stacks == 0) { figure.Debuffs.Remove(effect); } else { figure.Debuffs.Set(effect, stacks); }
                 checks = true;

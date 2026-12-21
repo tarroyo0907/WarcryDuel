@@ -459,6 +459,10 @@ public class Multiplayer_GameManager : NetworkBehaviour
         }
     }
 
+    // Where each fighter stood when the fight ended, before a knockout sends it to the
+    // infirmary: Growing Flames splashes around the target's tile even if the hit knocked it out
+    private readonly Dictionary<Figurine, Tile> fightTiles = new Dictionary<Figurine, Tile>();
+
     private IEnumerator EndCombatCoroutine()
     {
         // Waits a bit before ending the combat
@@ -475,6 +479,10 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
         player1.enemyBattleFigure.transform.position = player1.enemyBattleFigure.CurrentSpacePos.transform.position;
         player1.enemyBattleFigure.ReturnToOriginalAlignment();
+
+        fightTiles.Clear();
+        fightTiles[player1.playerBattleFigure] = player1.playerBattleFigure.CurrentSpacePos.GetComponent<Tile>();
+        fightTiles[player1.enemyBattleFigure] = player1.enemyBattleFigure.CurrentSpacePos.GetComponent<Tile>();
 
         // Invokes the End Combat Event
         EndCombatEvent?.Invoke();
@@ -744,15 +752,11 @@ public class Multiplayer_GameManager : NetworkBehaviour
     {
         List<GameObject> adjacentFigurines = new List<GameObject>();
 
-        // Grabs the Tile Component of this figurine's current space
-        Tile currentTile = null;
-        try
+        // The burned figure's tile at the end of the fight, even if the hit knocked it out
+        Figurine burnedFigure = moveEffectPlayer.playerBattleFigure;
+        if (!fightTiles.TryGetValue(burnedFigure, out Tile currentTile))
         {
-            currentTile = moveEffectPlayer.playerBattleFigure.CurrentSpacePos.GetComponent<Tile>();
-        }
-        catch (System.Exception)
-        {
-            Debug.Log($"Couldn't grab the Tile Component of {moveEffectPlayer.playerBattleFigure.CurrentSpacePos.name}");
+            currentTile = burnedFigure.CurrentSpacePos.GetComponent<Tile>();
         }
 
         // Grabs all the figurines on the board
@@ -768,11 +772,8 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
         }
 
-        // A target knocked out by the hit is already in its infirmary: no splash from there
-        bool knockedOut = currentTile == null || currentTile.transform.parent.name.Contains("Bench");
-
         // Checks each accessible tile connecting to the parent tile
-        foreach (Tile possibleTargetTile in knockedOut ? new List<Tile>() : currentTile.AccessibleTiles)
+        foreach (Tile possibleTargetTile in currentTile.AccessibleTiles)
         {
             foreach (GameObject figure in Figurines)
             {
@@ -801,21 +802,23 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
         yield return new WaitForSeconds(0.1f);
 
-        // If there are any adjacent figurines, apply damage to them
+        // If there are any adjacent figurines, apply damage to them: twice the base attack
+        // (no Attack Up) of the figure that used Growing Flames
+        Figurine flamesUser = moveEffectUser.playerBattleFigure;
         if (adjacentFigurines.Count > 0)
         {
             foreach (GameObject figure in adjacentFigurines)
             {
                 // Apply damage to the adjacent figurine
                 Figurine figurine = figure.GetComponent<Figurine>();
-                figurine.incomingEffect.IncomingDamage += (int)(attacker.playerBattleFigure.attackStat * 2.0f);
+                figurine.incomingEffect.IncomingDamage += GameRules.GrowingFlamesSplashDamage(flamesUser.attackStat);
                 figurine.incomingEffect.EnemyDebuffsToApply.Add(FigurineEffect.StatusEffects.Burn, 2);
                 figurine.TakeEffect();
             }
 
             string figurineNames = string.Join(",", adjacentFigurines.ConvertAll(f => f.name).ToArray());
             Debug.Log($"Sending Growing Flames Effect to clients for figurines: {figurineNames}");
-            GrowingFlamesEffectClientRpc(figurineNames, attacker.playerBattleFigure.name);
+            GrowingFlamesEffectClientRpc(figurineNames, flamesUser.name);
         }
 
         moveEffectPlayer.NotifyMoveEffectCompleted();
@@ -823,20 +826,19 @@ public class Multiplayer_GameManager : NetworkBehaviour
     }
 
     [ClientRpc]
-    void GrowingFlamesEffectClientRpc(string figurines, string attackerName)
+    void GrowingFlamesEffectClientRpc(string figurines, string flamesUserName)
     {
         if (IsHost) { return; }    // The server side already did this on the host
 
         Debug.Log("Growing Flames Effect Client RPC called for figurines: " + figurines);
         string[] figurineNames = figurines.Split(',');
-        GameObject attackerGO = GameObject.Find(attackerName);
-        Figurine attacker = attackerGO.GetComponent<Figurine>();
+        Figurine flamesUser = GameObject.Find(flamesUserName).GetComponent<Figurine>();
 
         foreach (string figurineName in figurineNames)
         {
             GameObject figurineGO = GameObject.Find(figurineName);
             Figurine figurine = figurineGO.GetComponent<Figurine>();
-            figurine.incomingEffect.IncomingDamage += (int)(attacker.attackStat * 2.0f);
+            figurine.incomingEffect.IncomingDamage += GameRules.GrowingFlamesSplashDamage(flamesUser.attackStat);
             figurine.incomingEffect.EnemyDebuffsToApply.Add(FigurineEffect.StatusEffects.Burn, 2);
             figurine.TakeEffect();
         }
