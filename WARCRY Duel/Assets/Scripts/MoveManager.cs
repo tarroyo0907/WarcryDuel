@@ -303,9 +303,8 @@ public class MoveManager : NetworkBehaviour
     [ServerRpc]
     private void UseExternalMoveServerRpc(string selectedExternalMove, ServerRpcParams serverRpcParams = default)
     {
-        // A player only gets one External Move use per turn - re-checked here
-        // server-side regardless of what the UI already prevents.
-        if (Multiplayer_GameManager.Instance.ExternalMoveUsedThisTurn) { return; }
+        // Re-checked here server-side regardless of what the UI already prevents
+        if (!CanUseExternalMove(selectedExternalMove)) { return; }
 
         localPlayer.activeExternalMove = selectedExternalMove;
 
@@ -313,6 +312,37 @@ public class MoveManager : NetworkBehaviour
         {
             UseExternalMoveClientRpc(selectedExternalMove, localPlayer.SelectedFigurine.name);
         }
+    }
+
+    // The same rules PlayerUI.DisplayExternalMove uses to show the button
+    private bool CanUseExternalMove(string moveName)
+    {
+        Multiplayer_GameManager gameManager = Multiplayer_GameManager.Instance;
+        Figurine figure = localPlayer.SelectedFigurine;
+
+        // A player only gets one External Move use per turn, and only on their own turn
+        if (gameManager.ExternalMoveUsedThisTurn || localPlayer.playerID != (int)gameManager.GameBattleState)
+        {
+            return false;
+        }
+
+        // Must be one of the player's figures, on the board (the bench includes the infirmary)
+        if (figure == null || figure.Team != localPlayer.playerTeam || figure.CurrentSpacePos == null ||
+            figure.CurrentSpacePos.transform.parent.name.Contains("Bench"))
+        {
+            return false;
+        }
+
+        // Must be one of that figure's own External Moves, and off cooldown
+        foreach (FigurineMove move in new FigurineMove[] { figure.move1, figure.move2, figure.move3 })
+        {
+            if (move != null && move.moveName == moveName)
+            {
+                return move.moveType == FigurineMove.moveTypes.External &&
+                       figure.moveCooldowns.ContainsKey(move) && figure.moveCooldowns[move] == 0;
+            }
+        }
+        return false;
     }
 
     [ClientRpc]

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading.Tasks;
 
 using Unity.Netcode;
@@ -242,15 +243,24 @@ public class PFXManager : NetworkBehaviour
 
     private void HandleMoveVFX(string moveName, Multiplayer_Player user)
     {
-        // Call the function that corresponds to the used move
-        moveName = moveName.Replace(" ","");
-        try
+        // Call the function that corresponds to the used move. StartCoroutine logs an
+        // error rather than throwing when there's no such method, so check first.
+        string coroutineName = moveName.Replace(" ", "") + "VFX";
+        if (GetType().GetMethod(coroutineName, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) == null)
         {
-            StartCoroutine(moveName + "VFX", user);
+#if UNITY_EDITOR
+            // Once per move, so the list of VFX still to make stays visible while testing
+            if (missingMoveVFX.Add(coroutineName)) { Debug.LogWarning($"[PFXManager] No VFX yet for {moveName} ({coroutineName})"); }
+#endif
+            return;
         }
-        catch (Exception){}
-        
+
+        StartCoroutine(coroutineName, user);
     }
+
+#if UNITY_EDITOR
+    private static readonly HashSet<string> missingMoveVFX = new HashSet<string>();
+#endif
 
     #region MoveVFX
     private IEnumerator SlashVFX(Multiplayer_Player user) 
