@@ -464,8 +464,22 @@ public class Figurine : NetworkBehaviour
     public IEnumerator MovementSequence(Tile endingPoint)
     {
         OnStartMoving?.Invoke(this);
-        List<Tile> tilePath = new List<Tile>();
-        tilePath = FindEndingPoint(currentSpacePos.gameObject.GetComponent<Tile>(), endingPoint, null, 0);
+        // The shortest route through free tiles only. The old depth-first search took the first
+        // route it found, even through an occupied tile, so a unit leaving the bench could walk
+        // out of a blocked spawn point when only the other one was open.
+        GameObject[] figurines = GameObject.FindGameObjectsWithTag("Figurine");
+        bool IsOccupied(Tile tile)
+        {
+            foreach (GameObject figure in figurines)
+            {
+                Figurine other = figure.GetComponent<Figurine>();
+                if (other != this && other.CurrentSpacePos == tile.gameObject) { return true; }
+            }
+            return false;
+        }
+        Tile startingPoint = currentSpacePos.GetComponent<Tile>();
+        List<Tile> tilePath = GameRules.ShortestPath(startingPoint, endingPoint, movementPoints, tile => tile.AccessibleTiles, IsOccupied)
+            ?? new List<Tile> { startingPoint, endingPoint };
         for (int i = 0; i < tilePath.Count - 1; i++)
         {
             StartCoroutine(MoveFigure(tilePath[i], tilePath[i + 1], 1f));
@@ -522,46 +536,6 @@ public class Figurine : NetworkBehaviour
         if (IsHost) { return; }
 
         currentSpacePos = GameObject.Find(newSpacePosName);
-    }
-
-    public List<Tile> FindEndingPoint(Tile startingPoint, Tile endingPoint, Tile previousPoint, int depth)
-    {
-        // Ends Search Early if Depth is beyond Figure's Movement Points
-        if (depth == movementPoints)
-        {
-            return new List<Tile>() { };
-        }
-
-        foreach (Tile childTile in startingPoint.AccessibleTiles)
-        {
-            if (previousPoint != null)
-            {
-                if (childTile.Equals(previousPoint))
-                {
-                    continue;
-                }
-            }
-
-            if (childTile.Equals(endingPoint))
-            {
-                List<Tile> tiles = new List<Tile> { startingPoint, endingPoint };
-                return tiles;
-            }
-            else
-            {
-                List<Tile> tiles = FindEndingPoint(childTile, endingPoint, startingPoint, depth + 1);
-
-                if (tiles == null || tiles.Count == 0)
-                {
-                    continue;
-                }
-
-                tiles.Insert(0, startingPoint);
-                return tiles;
-            }
-        }
-
-        return null;
     }
 
     public List<Tile>[] GetPossiblePositions()

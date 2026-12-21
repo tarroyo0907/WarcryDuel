@@ -99,6 +99,44 @@ public static class GameRules
         return levels;
     }
 
+    // Figurine.MovementSequence: the path a figure walks, as a shortest route through free tiles
+    // only, so it leaves the bench through a spawn point that is actually open. Starts with
+    // start and ends with end; null if end can't be reached within movementPoints steps.
+    public static List<T> ShortestPath<T>(T start, T end, int movementPoints, Func<T, IEnumerable<T>> neighbours, Func<T, bool> isOccupied)
+    {
+        Dictionary<T, T> cameFrom = new Dictionary<T, T>();
+        List<T> frontier = new List<T> { start };
+        HashSet<T> seen = new HashSet<T> { start };
+
+        for (int step = 0; step < movementPoints && frontier.Count > 0; step++)
+        {
+            List<T> next = new List<T>();
+            foreach (T tile in frontier)
+            {
+                foreach (T child in neighbours(tile))
+                {
+                    if (seen.Contains(child) || isOccupied(child)) { continue; }
+                    seen.Add(child);
+                    cameFrom[child] = tile;
+                    if (EqualityComparer<T>.Default.Equals(child, end))
+                    {
+                        List<T> path = new List<T> { end };
+                        T current = end;
+                        while (cameFrom.TryGetValue(current, out T previous))
+                        {
+                            path.Insert(0, previous);
+                            current = previous;
+                        }
+                        return path;
+                    }
+                    next.Add(child);
+                }
+            }
+            frontier = next;
+        }
+        return null;
+    }
+
     // SectionManager.SendToInfirmary: a knocked-out figure goes in the bench's last slot. Looking
     // from that slot down, the first empty one is where the shuffle starts: every unit above it
     // moves down one. Returns that slot, or -1 if there's no room.
