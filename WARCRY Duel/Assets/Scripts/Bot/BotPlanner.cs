@@ -68,6 +68,8 @@ namespace WarcryBot
         public int DeepBeam = 6;            // how many of the best of those get the third step
         public int ReplyBeam = 3;           // the opponent replies tried in the third step
         public int TimeBudgetMs = 3000;     // stop searching after this, keeping the best so far
+        public bool VariedBeam = true;      // look deeper at turns that move different figures, not only the top scores
+        public bool RepeatByFormation = true;   // what counts as repeating: the bot's units on the same tiles (false: the whole position, health included)
 
         // One whole turn the bot could play, and where it leads
         private sealed class Candidate
@@ -79,6 +81,7 @@ namespace WarcryBot
             public int Attacker = -1, Defender = -1;
             public bool HasMove;
             public string FinalPosition;
+            public int Mover = -1;              // which figure moves, if any
             public bool IsFight { get { return Attacker >= 0; } }
         }
 
@@ -117,7 +120,8 @@ namespace WarcryBot
                     Attacker = attack != null ? attack.Figure.Index : -1,
                     Defender = attack != null ? attack.Target.Index : -1,
                     HasMove = actions.Exists(a => a.Type == BotAction.Kind.Move),
-                    FinalPosition = end != null && !end.IsOver ? PositionKey(end) : null,
+                    FinalPosition = end != null && !end.IsOver ? (RepeatByFormation ? FormationKey(end, me) : PositionKey(end)) : null,
+                    Mover = MoverOf(actions),
                 });
             }
 
@@ -234,6 +238,7 @@ namespace WarcryBot
                 ranked.Add((candidate, candidate.Static - Penalties(candidate, couldMove) + random.NextDouble() * 0.01));
             }
             ranked.Sort((x, y) => y.score.CompareTo(x.score));
+            if (VariedBeam) { Vary(ranked, Beam, r => r.candidate.Mover); }
 
             Candidate best = ranked[0].candidate;
             double bestScore = ranked[0].score;
@@ -274,6 +279,7 @@ namespace WarcryBot
                     List<int> order = new List<int>();
                     for (int i = 0; i < count; i++) { if (!double.IsNaN(values[i])) { order.Add(i); } }
                     order.Sort((x, y) => (values[y] - Penalties(ranked[y].candidate, couldMove)).CompareTo(values[x] - Penalties(ranked[x].candidate, couldMove)));
+                    if (VariedBeam) { Vary(order, DeepBeam, i => ranked[i].candidate.Mover); }
                     int deepCount = Math.Min(DeepBeam, order.Count);
                     double[] deep = new double[deepCount];
                     for (int k = 0; k < deepCount; k++) { deep[k] = double.NaN; }
@@ -315,6 +321,31 @@ namespace WarcryBot
             }
 
             return Plan(best, bestScore, candidates.Count, searched, clock.ElapsedMilliseconds);
+        }
+
+        private static int MoverOf(List<BotAction> actions)
+        {
+            foreach (BotAction action in actions) { if (action.Type == BotAction.Kind.Move) { return action.Figure.Index; } }
+            return -1;
+        }
+
+        // Reorders a best-first list so the first `slots` hold its top half as they are, then the
+        // best turn of each figure not in there yet, then the next best. Otherwise one good move
+        // with every External Move variation fills them all and the other figures never get a look.
+        private static void Vary<T>(List<T> sorted, int slots, Func<T, int> moverOf)
+        {
+            if (sorted.Count <= slots) { return; }
+            int keep = (slots + 1) / 2;
+            HashSet<int> seen = new HashSet<int>();
+            for (int i = 0; i < keep; i++) { seen.Add(moverOf(sorted[i])); }
+            int next = keep;
+            for (int i = keep; i < sorted.Count && next < slots; i++)
+            {
+                if (!seen.Add(moverOf(sorted[i]))) { continue; }
+                T item = sorted[i];
+                sorted.RemoveAt(i);
+                sorted.Insert(next++, item);
+            }
         }
 
         private static BotTurnPlan Plan(Candidate best, double score, int tried, int searched, long milliseconds)
@@ -424,6 +455,19 @@ namespace WarcryBot
 
         // How many times each position recently ended one of the bot's turns (set by BotController)
         public Dictionary<string, int> RecentPositions;
+
+        // Which tiles the player's own units stand on, whatever their health and wherever the enemy
+        // is: a unit stepping back and forth while it gets worn down is still a repeat
+        public static string FormationKey(BotGameState state, int player)
+        {
+            System.Text.StringBuilder key = new System.Text.StringBuilder(48);
+            foreach (BotFigure figure in state.Figures)
+            {
+                if (figure.Removed || figure.Owner != player || figure.Spawnable) { continue; }
+                key.Append(figure.Index).Append(':').Append(state.Board.ParentHasBench[figure.Tile] ? -1 : figure.Tile).Append(';');
+            }
+            return key.ToString();
+        }
 
         // Where every figure stands, its health and how many statuses it has, and whose turn it is
         public static string PositionKey(BotGameState state)

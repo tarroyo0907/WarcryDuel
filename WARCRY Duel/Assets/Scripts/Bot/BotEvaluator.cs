@@ -24,12 +24,13 @@ namespace WarcryBot
             public double Health = 100;            // for a full health bar; each point lost costs more the lower it gets
             public double BlockerHealth = 150;     // an enemy on one of the player's spawn points, per full health bar it has left
             public double NoMove = 60;             // ending a turn without moving when a move was possible
-            public double Repeat = 40;             // per recent time the bot ended its turn in this same position
+            public double Repeat = 40;             // per recent time the bot ended its turn with its units standing on these same tiles
             public double Rock = 5;
             public double TurnsToGoal = 25;        // per turn of walking saved toward the enemy goal
             public double StepToGoal = 3;          // per tile closer, to break ties within a turn
             public double OneThreat = 120;         // a figure that can reach the goal on its next move
             public double TwoTurnThreat = 150;     // the player about to move has a figure two moves from the goal
+            public double Runner = 60;             // the player who just moved has a figure two moves from the goal: the other must spend turns answering it
             public double TwoThreats = 600;        // two or more: hard to block both
             public double Guard = 20;              // a figure on a tile next to its own goal (up to two)
             public double GoalSitter = 60;         // a figure standing on its own goal
@@ -166,6 +167,7 @@ namespace WarcryBot
             double[] strength = new double[3];
             int[] threats = new int[3];
             int[] guards = new int[3];
+            bool[] runner = new bool[3];
             bool[] reach = new bool[count];
             foreach (BotFigure figure in state.Figures)
             {
@@ -175,6 +177,7 @@ namespace WarcryBot
                 score += sign * FigureValue(state, figure, turns);
                 strength[figure.Owner] += Strength(figure);
                 if (figure.Owner == mover && turns == 2 && !board.ParentHasBench[figure.Tile]) { score += sign * W.TwoTurnThreat; }
+                if (figure.Owner == waiting && turns == 2 && !board.ParentHasBench[figure.Tile] && !BotGameState.IsWaiting(figure)) { runner[figure.Owner] = true; }
 
                 if (figure.Spawnable || board.ParentHasBench[figure.Tile]) { continue; }
                 int ownGoal = OwnGoal(board, figure.Owner);
@@ -204,6 +207,7 @@ namespace WarcryBot
                 score -= sign * SpawnPenalty(state, player, occupant, player == waiting ? moverReach : null);
                 if (threats[player] == 1) { score += sign * W.OneThreat; }
                 else if (threats[player] >= 2) { score += sign * W.TwoThreats; }
+                if (runner[player]) { score += sign * W.Runner; }
                 score += sign * W.Guard * Math.Min(guards[player], 2);
             }
             return score;
