@@ -12,11 +12,11 @@ public static class GameRules
         return hasAttackUp ? (int)(attackStat * 1.5) : attackStat;
     }
 
-    // Figurine.TakeEffect: Defense Up adds half the base defense (rounded up), Defense Down takes it away
+    // Figurine.TakeEffect: Defense Up doubles the base defense, Defense Down takes half of it (rounded up) away
     public static int Defense(int defenseStat, bool hasDefenseUp, bool hasDefenseDown)
     {
         int defense = defenseStat;
-        if (hasDefenseUp) { defense += (int)Math.Ceiling(defenseStat * 0.5); }
+        if (hasDefenseUp) { defense += defenseStat; }
         if (hasDefenseDown) { defense -= (int)Math.Ceiling(defenseStat * 0.5); }
         return defense;
     }
