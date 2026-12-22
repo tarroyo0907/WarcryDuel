@@ -19,6 +19,7 @@ namespace WarcryBot
             public double SpawnBlockedPerBenchUnit = 15;   // ...plus this per unit waiting on the bench
             public double BothSpawnsBlocked = 120; // extra when nothing can come out at all
             public double EnemyOnSpawnFactor = 2;  // an enemy on a spawn point is worse than a friend there
+            public double EnemyBlockPerBenchUnit = 45;     // ...and worse still per unit it's keeping on the bench
             public double SpawnThreatFactor = 0.75; // the opponent, about to move, can reach a free spawn point
             public double Health = 100;            // for a full health bar; each point lost costs more the lower it gets
             public double BlockerHealth = 150;     // an enemy on one of the player's spawn points, per full health bar it has left
@@ -37,6 +38,7 @@ namespace WarcryBot
             public double DebuffStack = 6;
             public double WaitPenalty = 15;
             public double CooldownTurn = 2;
+            public double Lead = 600;              // for having all the strength in play: even trades help whoever is ahead
         }
 
         public readonly Weights W;
@@ -157,6 +159,7 @@ namespace WarcryBot
             if (moverReach[TargetGoal(board, mover)]) { return mover == me ? W.WinNextMove : -W.WinNextMove; }
 
             double score = 0;
+            double[] strength = new double[3];
             int[] threats = new int[3];
             int[] guards = new int[3];
             bool[] reach = new bool[count];
@@ -166,6 +169,7 @@ namespace WarcryBot
                 double sign = figure.Owner == me ? 1 : -1;
                 int turns = TurnsToGoal(figure, occupant);
                 score += sign * FigureValue(state, figure, turns);
+                strength[figure.Owner] += Strength(figure);
                 if (figure.Owner == mover && turns == 2 && !board.ParentHasBench[figure.Tile]) { score += sign * W.TwoTurnThreat; }
 
                 if (figure.Spawnable || board.ParentHasBench[figure.Tile]) { continue; }
@@ -185,6 +189,11 @@ namespace WarcryBot
                 }
             }
 
+            // The share of all the strength in play: the same trade is worth more to whoever is
+            // ahead, since it brings them closer to having the board to themselves
+            int other = BotGameState.Other(me);
+            score += W.Lead * (strength[me] - strength[other]) / (strength[me] + strength[other] + 1);
+
             for (int player = 1; player <= 2; player++)
             {
                 double sign = player == me ? 1 : -1;
@@ -194,6 +203,14 @@ namespace WarcryBot
                 score += sign * W.Guard * Math.Min(guards[player], 2);
             }
             return score;
+        }
+
+        // A unit's fighting strength: none for a rock or a unit in the infirmary
+        private double Strength(BotFigure figure)
+        {
+            if (figure.Spawnable || board.NameHasInfirmary[figure.Tile]) { return 0; }
+            double share = Math.Max(0, figure.Hp) / (double)Math.Max(1, figure.MaxHp);
+            return W.Figure + W.Health * Math.Sqrt(share);
         }
 
         // Marks every tile the figure could move to this turn: within its movement points,
@@ -233,7 +250,13 @@ namespace WarcryBot
                 if (figure.Owner == player && board.ParentHasBench[figure.Tile] && !board.NameHasInfirmary[figure.Tile]) { benchUnits++; }
             }
 
+            // An enemy on the spawn point, worse the more units it keeps on the bench; one that
+            // could step onto a free spawn point next move counts for most of that. The player's
+            // own unit standing there, with units waiting to come out, always costs more than
+            // leaving it open: guarding it from in front keeps the bench free.
             double perSpawn = W.SpawnBlocked + W.SpawnBlockedPerBenchUnit * benchUnits;
+            double enemyThere = W.SpawnBlocked * W.EnemyOnSpawnFactor + W.EnemyBlockPerBenchUnit * benchUnits;
+            double ownThere = benchUnits > 0 ? Math.Max(perSpawn, enemyThere * W.SpawnThreatFactor + W.SpawnBlocked) : perSpawn;
             double penalty = 0;
             int blocked = 0;
             foreach (int tile in spawnPoints[player])
@@ -242,7 +265,7 @@ namespace WarcryBot
                 if (figure != null)
                 {
                     blocked++;
-                    penalty += figure.Owner == player ? perSpawn : perSpawn * W.EnemyOnSpawnFactor;
+                    penalty += figure.Owner == player ? ownThere : enemyThere;
 
                     // Every hit on an enemy blocker is progress toward freeing the spawn point
                     if (figure.Owner != player && !figure.Spawnable)
@@ -252,7 +275,7 @@ namespace WarcryBot
                 }
                 else if (opponentReach != null && opponentReach[tile])
                 {
-                    penalty += perSpawn * W.EnemyOnSpawnFactor * W.SpawnThreatFactor;
+                    penalty += enemyThere * W.SpawnThreatFactor;
                 }
             }
             if (blocked > 0 && blocked == spawnPoints[player].Length) { penalty += W.BothSpawnsBlocked; }

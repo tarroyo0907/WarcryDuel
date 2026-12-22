@@ -60,9 +60,14 @@ namespace WarcryBot
         #region Whole turns
         // How far ahead the bot looks: 1 scores each of its turns as it ends; 2 also plays out
         // the opponent's best reply to each of its most promising turns
-        public int Depth = 2;
+        // How far ahead the bot looks: 1 scores each of its turns as it ends; 2 also plays out
+        // the opponent's best reply; 3 also plays the bot's own best answer to the opponent's
+        // most promising replies, so it sees that it can hit back after being hit.
+        public int Depth = 3;
         public int Beam = 16;               // how many of its own turns get the reply search
-        public int TimeBudgetMs = 1500;     // stop searching replies after this, keeping the best so far
+        public int DeepBeam = 6;            // how many of the best of those get the third step
+        public int ReplyBeam = 3;           // the opponent replies tried in the third step
+        public int TimeBudgetMs = 3000;     // stop searching after this, keeping the best so far
 
         // One whole turn the bot could play, and where it leads
         private sealed class Candidate
@@ -83,6 +88,13 @@ namespace WarcryBot
         // opponent's reply search needs.
         private List<Candidate> Collect(BotGameState start, bool keep, out double bestStatic)
         {
+            return Collect(start, keep, !keep, out bestStatic);
+        }
+
+        // estimateFights: reuse fight results as described below, for searches that only need
+        // a good estimate (the opponent's replies, and the bot's answers to them)
+        private List<Candidate> Collect(BotGameState start, bool keep, bool estimateFights, out double bestStatic)
+        {
             List<Candidate> candidates = keep ? new List<Candidate>() : null;
             double best = double.MinValue;
 
@@ -90,7 +102,7 @@ namespace WarcryBot
             // with only some other figure moved. A fight between the same two figures, in the same
             // places and condition, is taken to be worth the same amount more (or less) than ending
             // the turn as it was the first time; only a fight not seen yet gets played out.
-            Dictionary<long, double> fightGain = keep ? null : new Dictionary<long, double>();
+            Dictionary<long, double> fightGain = estimateFights ? new Dictionary<long, double>() : null;
 
             void Add(List<BotAction> actions, double value, BotGameState end, BotGameState beforeFight = null, BotAction attack = null)
             {
@@ -203,9 +215,15 @@ namespace WarcryBot
         }
 
         // The bot's turn for this position, looking as far ahead as Depth says
+        // The third step gives up on a candidate it can't finish in time (all but the first,
+        // which always finishes), rather than judge it on half its replies
+        private System.Diagnostics.Stopwatch searchClock;
+        private bool Late() { return searchClock != null && searchClock.ElapsedMilliseconds > TimeBudgetMs; }
+
         public BotTurnPlan BestTurn(BotGameState start)
         {
             System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            searchClock = clock;
             List<Candidate> candidates = Collect(start, true, out _);
             bool couldMove = candidates.Exists(c => c.HasMove);
 
@@ -230,15 +248,60 @@ namespace WarcryBot
                 int count = Math.Min(Beam, ranked.Count);
                 double[] values = new double[count];
                 double[] jitter = new double[count];
+                (List<int> slots, double[] odds)[] mixes = new (List<int>, double[])[count];
                 for (int i = 0; i < count; i++) { values[i] = double.NaN; jitter[i] = random.NextDouble() * 0.01; }
+                // With a third step to come, this one keeps to the first 40% of the time
+                long replyBudget = Depth >= 3 ? TimeBudgetMs * 2 / 5 : TimeBudgetMs;
                 System.Threading.Tasks.Parallel.For(0, count, i =>
                 {
-                    if (i > 0 && clock.ElapsedMilliseconds > TimeBudgetMs) { return; }
+                    if (i > 0 && clock.ElapsedMilliseconds > replyBudget) { return; }
                     Candidate candidate = ranked[i].candidate;
-                    values[i] = candidate.IsFight
-                        ? FightValue(candidate.BeforeFight, candidate.BeforeFight.Figures[candidate.Attacker], candidate.BeforeFight.Figures[candidate.Defender], state => AfterReply(state, opponent), out _)
-                        : AfterReply(candidate.End, opponent);
+                    if (candidate.IsFight)
+                    {
+                        values[i] = FightValue(candidate.BeforeFight, candidate.BeforeFight.Figures[candidate.Attacker], candidate.BeforeFight.Figures[candidate.Defender], state => AfterReply(state, opponent), out var mix);
+                        mixes[i] = mix;
+                    }
+                    else
+                    {
+                        values[i] = AfterReply(candidate.End, opponent);
+                    }
                 });
+
+                if (Depth >= 3)
+                {
+                    // The best few so far, judged again after the bot's own answer to each of the
+                    // opponent's most promising replies; only these compete for the final pick
+                    List<int> order = new List<int>();
+                    for (int i = 0; i < count; i++) { if (!double.IsNaN(values[i])) { order.Add(i); } }
+                    order.Sort((x, y) => (values[y] - Penalties(ranked[y].candidate, couldMove)).CompareTo(values[x] - Penalties(ranked[x].candidate, couldMove)));
+                    int deepCount = Math.Min(DeepBeam, order.Count);
+                    double[] deep = new double[deepCount];
+                    for (int k = 0; k < deepCount; k++) { deep[k] = double.NaN; }
+                    System.Threading.Tasks.Parallel.For(0, deepCount, k =>
+                    {
+                        if (k > 0 && clock.ElapsedMilliseconds > TimeBudgetMs) { return; }
+                        int i = order[k];
+                        Candidate candidate = ranked[i].candidate;
+                        bool mustFinish = k == 0;
+                        deep[k] = candidate.IsFight ? DeepFight(candidate, mixes[i], opponent, mustFinish) : AfterReplyAndAnswer(candidate.End, opponent, mustFinish);
+                    });
+
+                    bool anyDeep = false;
+                    for (int k = 0; k < deepCount; k++) { if (!double.IsNaN(deep[k])) { anyDeep = true; } }
+                    if (anyDeep)
+                    {
+                        bestScore = double.MinValue;
+                        for (int k = 0; k < deepCount; k++)
+                        {
+                            if (double.IsNaN(deep[k])) { continue; }
+                            searched++;
+                            int i = order[k];
+                            double value = deep[k] - Penalties(ranked[i].candidate, couldMove) + jitter[i];
+                            if (value > bestScore) { best = ranked[i].candidate; bestScore = value; }
+                        }
+                        return Plan(best, bestScore, candidates.Count, searched, clock.ElapsedMilliseconds);
+                    }
+                }
 
                 bestScore = double.MinValue;
                 for (int i = 0; i < count; i++)
@@ -251,15 +314,80 @@ namespace WarcryBot
                 if (searched == 0) { best = ranked[0].candidate; bestScore = ranked[0].score; }
             }
 
+            return Plan(best, bestScore, candidates.Count, searched, clock.ElapsedMilliseconds);
+        }
+
+        private static BotTurnPlan Plan(Candidate best, double score, int tried, int searched, long milliseconds)
+        {
             return new BotTurnPlan
             {
                 Actions = best.Actions,
-                Score = bestScore,
-                TurnsTried = candidates.Count,
+                Score = score,
+                TurnsTried = tried,
                 Searched = searched,
-                Milliseconds = clock.ElapsedMilliseconds,
+                Milliseconds = milliseconds,
                 FinalPosition = best.FinalPosition,
             };
+        }
+
+        // Three steps: the opponent tries their most promising replies, the bot answers each
+        // with its best turn as that turn ends, and the opponent picks the reply that leaves
+        // the bot worst off
+        private double AfterReplyAndAnswer(BotGameState state, BotPlanner opponent, bool mustFinish)
+        {
+            if (state.IsOver || state.Turn == me) { return evaluator.Evaluate(state, me); }
+
+            List<Candidate> replies = opponent.Collect(state, true, true, out _);
+            if (replies.Count == 0) { return evaluator.Evaluate(state, me); }
+            replies.Sort((x, y) => y.Static.CompareTo(x.Static));
+
+            double worst = double.MaxValue;
+            for (int r = 0; r < Math.Min(ReplyBeam, replies.Count); r++)
+            {
+                if (!mustFinish && Late()) { return double.NaN; }
+                Candidate reply = replies[r];
+                double value = reply.IsFight
+                    ? FightValue(reply.BeforeFight, reply.BeforeFight.Figures[reply.Attacker], reply.BeforeFight.Figures[reply.Defender], BestAnswer, out _)
+                    : BestAnswer(reply.End);
+                if (!double.IsNaN(value)) { worst = Math.Min(worst, value); }
+            }
+            return worst == double.MaxValue ? evaluator.Evaluate(state, me) : worst;
+        }
+
+        // The bot's best turn from here, judged as it ends
+        private double BestAnswer(BotGameState state)
+        {
+            if (state.IsOver || state.Turn != me) { return evaluator.Evaluate(state, me); }
+            return BestStaticValue(state);
+        }
+
+        // A fight the bot starts, three steps deep: it keeps the mix of moves it chose looking
+        // two steps ahead, and each outcome is judged after the opponent's reply and its answer
+        private double DeepFight(Candidate candidate, (List<int> slots, double[] odds) mix, BotPlanner opponent, bool mustFinish)
+        {
+            if (mix.slots == null) { return double.NaN; }
+            BotGameState before = candidate.BeforeFight;
+            BotFigure attacker = before.Figures[candidate.Attacker], defender = before.Figures[candidate.Defender];
+            List<int> theirSlots = before.UsableFightMoves(defender);
+
+            double total = 0, weight = 0;
+            for (int i = 0; i < mix.slots.Count; i++)
+            {
+                if (mix.odds[i] < 0.01) { continue; }
+                double worst = double.MaxValue;
+                foreach (int theirSlot in theirSlots)
+                {
+                    BotGameState after = before.Clone();
+                    if (!after.Fight(after.Figures[attacker.Index], after.Figures[defender.Index], mix.slots[i], theirSlot, evaluator.PushAway)) { continue; }
+                    double value = AfterReplyAndAnswer(after, opponent, mustFinish);
+                    if (double.IsNaN(value)) { return double.NaN; }
+                    worst = Math.Min(worst, value);
+                }
+                if (worst == double.MaxValue) { continue; }
+                total += mix.odds[i] * worst;
+                weight += mix.odds[i];
+            }
+            return weight > 0 ? total / weight : double.NaN;
         }
 
         // Everything about the two figures that decides how a fight between them goes
