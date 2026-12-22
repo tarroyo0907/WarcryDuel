@@ -92,6 +92,7 @@ namespace WarcryBot
     {
         public int Damage;
         public bool Block;
+        public bool RemoveAllDebuffs;
         // Each list is only made when first asked for: almost every figure has nothing incoming
         private EffectList selfBuffs, selfDebuffs, selfBuffsRemove, selfDebuffsRemove, enemyBuffs, enemyDebuffs, moveEffects;
         public EffectList SelfBuffs { get { return selfBuffs ?? (selfBuffs = new EffectList()); } set { selfBuffs = value; } }
@@ -109,7 +110,7 @@ namespace WarcryBot
         {
             get
             {
-                return Damage == 0 && !Block && None(selfBuffs) && None(selfDebuffs) && None(selfBuffsRemove) &&
+                return Damage == 0 && !Block && !RemoveAllDebuffs && None(selfBuffs) && None(selfDebuffs) && None(selfBuffsRemove) &&
                        None(selfDebuffsRemove) && None(enemyBuffs) && None(enemyDebuffs) && None(moveEffects);
             }
         }
@@ -121,6 +122,7 @@ namespace WarcryBot
             {
                 Damage = Damage,
                 Block = Block,
+                RemoveAllDebuffs = RemoveAllDebuffs,
                 selfBuffs = Copy(selfBuffs),
                 selfDebuffs = Copy(selfDebuffs),
                 selfBuffsRemove = Copy(selfBuffsRemove),
@@ -134,7 +136,7 @@ namespace WarcryBot
         public override string ToString()
         {
             if (IsEmpty) { return "-"; }
-            return $"dmg={Damage} block={Block} selfBuffs[{SelfBuffs}] selfDebuffs[{SelfDebuffs}] " +
+            return $"dmg={Damage} block={Block} removeAllDebuffs={RemoveAllDebuffs} selfBuffs[{SelfBuffs}] selfDebuffs[{SelfDebuffs}] " +
                    $"removeBuffs[{SelfBuffsRemove}] removeDebuffs[{SelfDebuffsRemove}] enemyBuffs[{EnemyBuffs}] " +
                    $"enemyDebuffs[{EnemyDebuffs}] moveEffects[{MoveEffects}]";
         }

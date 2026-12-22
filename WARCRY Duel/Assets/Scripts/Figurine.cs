@@ -370,6 +370,9 @@ public class Figurine : NetworkBehaviour
         // status change below, gained or removed.
         if (canReceiveEffects)
         {
+        // Impervious Bastion: wipes the debuffs it already had, Wait included
+        if (incomingEffect.RemoveAllDebuffs) { debuffs.Clear(); }
+
         foreach (KeyValuePair<FigurineEffect.StatusEffects, int> selfBuff in incomingEffect.SelfBuffsToApply)
         {
             try

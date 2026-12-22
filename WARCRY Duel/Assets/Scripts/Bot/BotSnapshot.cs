@@ -226,6 +226,7 @@ namespace WarcryBot
             if (effect == null) { return incoming; }
             incoming.Damage = effect.IncomingDamage;
             incoming.Block = effect.BlockIncomingDamage;
+            incoming.RemoveAllDebuffs = effect.RemoveAllDebuffs;
             CopyInto(effect.SelfBuffsToApply, incoming.SelfBuffs);
             CopyInto(effect.SelfDebuffsToApply, incoming.SelfDebuffs);
             CopyInto(effect.SelfBuffsToRemove, incoming.SelfBuffsRemove);

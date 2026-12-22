@@ -198,7 +198,7 @@ public class MoveManager : NetworkBehaviour
         Figurine enemyFigurine = (Figurine)parameters[1];
 
         playerFigurine.incomingEffect.BlockIncomingDamage = true;
-        playerFigurine.incomingEffect.RemoveAllDebuffs = false;
+        playerFigurine.incomingEffect.RemoveAllDebuffs = true;
         yield return new WaitForSeconds(MoveDelay);
         enemyFigurine.TakeEffect();
     }

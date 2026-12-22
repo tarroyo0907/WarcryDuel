@@ -266,6 +266,7 @@ namespace WarcryBot
             // A figure that can't receive effects (the rock) keeps its statuses as they are
             if (figure.CanReceiveEffects)
             {
+                if (incoming.RemoveAllDebuffs) { figure.Debuffs.Clear(); }
                 for (int i = 0; i < incoming.SelfBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.SelfBuffs.KeyAt(i), incoming.SelfBuffs.ValueAt(i)); }
                 for (int i = 0; i < incoming.SelfDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.SelfDebuffs.KeyAt(i), incoming.SelfDebuffs.ValueAt(i)); }
                 for (int i = 0; i < incoming.SelfBuffsRemove.Count; i++) { figure.Buffs.Remove(incoming.SelfBuffsRemove.KeyAt(i)); }
@@ -381,8 +382,11 @@ namespace WarcryBot
                     enemy.Damage += (int)(attack * 1.0);
                     break;
                 case MoveId.Block:
+                    self.Block = true;
+                    break;
                 case MoveId.ImperviousBastion:
                     self.Block = true;
+                    self.RemoveAllDebuffs = true;
                     break;
                 case MoveId.EmpoweredStrike:
                     enemy.Damage += (int)(attack * 2.0);
