@@ -15,5 +15,5 @@ MonoBehaviour:
   moveName: Smokebomb
   moveDescription: Blocks all incoming damage and applies 1 stack of stealth.
   moveIcon: {fileID: 21300000, guid: bfb295435c556c34e9eb95d97ed9fa33, type: 3}
-  moveCooldown: 4
+  moveCooldown: 5
   moveType: 1
