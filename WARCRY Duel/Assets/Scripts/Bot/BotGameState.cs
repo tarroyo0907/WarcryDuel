@@ -224,8 +224,8 @@ namespace WarcryBot
                 int slot = emptySlot + 1 + i;
                 if (Board.Names[bench[slot]] == "Infirmary")
                 {
-                    unit.Debuffs.Set((int)SE.Wait, GameRules.WaitStacksOnLeavingInfirmary);
-                    unit.WaitGainedTurn = TurnNumber;
+                    unit.Debuffs.Remove((int)SE.Wait);
+                    Gain(unit, unit.Debuffs, (int)SE.Wait, GameRules.WaitStacksOnLeavingInfirmary);
                 }
                 unit.Tile = bench[slot - 1];
             }
@@ -244,6 +244,13 @@ namespace WarcryBot
 
         #region Taking effects
         private static bool IsPersistent(int effect) { return effect == (int)SE.Lifesteal; }
+
+        // Figurine.GainEffect
+        private void Gain(BotFigure figure, StatusDict effects, int effect, int stacks)
+        {
+            if (!effects.ContainsKey(effect) && GameRules.GainedOnOwnTurn(figure.Owner, Turn)) { figure.FreshEffects |= 1 << effect; }
+            effects.AddOrIncrease(effect, stacks);
+        }
 
         // Figurine.TakeEffect
         private void TakeEffect(BotFigure figure)
@@ -269,12 +276,12 @@ namespace WarcryBot
             if (figure.CanReceiveEffects)
             {
                 if (incoming.RemoveAllDebuffs) { figure.Debuffs.Clear(); }
-                for (int i = 0; i < incoming.SelfBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.SelfBuffs.KeyAt(i), incoming.SelfBuffs.ValueAt(i)); }
-                for (int i = 0; i < incoming.SelfDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.SelfDebuffs.KeyAt(i), incoming.SelfDebuffs.ValueAt(i)); }
+                for (int i = 0; i < incoming.SelfBuffs.Count; i++) { Gain(figure, figure.Buffs, incoming.SelfBuffs.KeyAt(i), incoming.SelfBuffs.ValueAt(i)); }
+                for (int i = 0; i < incoming.SelfDebuffs.Count; i++) { Gain(figure, figure.Debuffs, incoming.SelfDebuffs.KeyAt(i), incoming.SelfDebuffs.ValueAt(i)); }
                 for (int i = 0; i < incoming.SelfBuffsRemove.Count; i++) { figure.Buffs.Remove(incoming.SelfBuffsRemove.KeyAt(i)); }
                 for (int i = 0; i < incoming.SelfDebuffsRemove.Count; i++) { figure.Debuffs.Remove(incoming.SelfDebuffsRemove.KeyAt(i)); }
-                for (int i = 0; i < incoming.EnemyBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.EnemyBuffs.KeyAt(i), incoming.EnemyBuffs.ValueAt(i)); }
-                for (int i = 0; i < incoming.EnemyDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.EnemyDebuffs.KeyAt(i), incoming.EnemyDebuffs.ValueAt(i)); }
+                for (int i = 0; i < incoming.EnemyBuffs.Count; i++) { Gain(figure, figure.Buffs, incoming.EnemyBuffs.KeyAt(i), incoming.EnemyBuffs.ValueAt(i)); }
+                for (int i = 0; i < incoming.EnemyDebuffs.Count; i++) { Gain(figure, figure.Debuffs, incoming.EnemyDebuffs.KeyAt(i), incoming.EnemyDebuffs.ValueAt(i)); }
             }
 
             // Multiplayer_Player.ApplyMoveEffect queues it on the figure's player. A second copy of
@@ -399,7 +406,7 @@ namespace WarcryBot
                     ok = AddShurikenHit(run);
                     break;
                 case MoveId.Smokebomb:
-                    ok = self.SelfBuffs.Add((int)SE.Stealth, 2);
+                    ok = self.SelfBuffs.Add((int)SE.Stealth, 1);
                     if (ok) { self.Block = true; }
                     break;
                 case MoveId.EnduringDefense:
@@ -516,7 +523,7 @@ namespace WarcryBot
         }
 
         // Multiplayer_GameManager.ChangeTurn, plus what OnChangeTurn starts: the new player's
-        // cooldowns go down, then their figures' status effects tick
+        // cooldowns go down, then the status effects of the player whose turn ended tick
         private void ChangeTurn(bool fromEndTurnButton)
         {
             Turn = Other(Turn);
@@ -539,7 +546,7 @@ namespace WarcryBot
             List<BotFigure> ticked = new List<BotFigure>();
             foreach (BotFigure figure in Figures)
             {
-                if (figure.Removed || figure.Owner != Turn) { continue; }
+                if (figure.Removed || figure.Owner == Turn) { continue; }     // the player whose turn just ended
                 if (TickStatusEffects(figure)) { ticked.Add(figure); }
             }
 
@@ -564,7 +571,7 @@ namespace WarcryBot
             bool checks = false;
             foreach (int effect in Keys(figure.Buffs))
             {
-                if (IsPersistent(effect)) { continue; }
+                if (IsPersistent(effect) || (figure.FreshEffects & (1 << effect)) != 0) { continue; }
                 int stacks = figure.Buffs.Get(effect) - 1;
                 if (stacks == 0) { figure.Buffs.Remove(effect); } else { figure.Buffs.Set(effect, stacks); }
                 checks = true;
@@ -572,6 +579,7 @@ namespace WarcryBot
 
             foreach (int effect in Keys(figure.Debuffs))
             {
+                if ((figure.FreshEffects & (1 << effect)) != 0) { continue; }
                 switch ((SE)effect)
                 {
                     case SE.Bleed:
@@ -585,11 +593,11 @@ namespace WarcryBot
                         break;
                 }
                 if (IsPersistent(effect)) { continue; }
-                if (effect == (int)SE.Wait && !GameRules.WaitWearsOff(TurnNumber, figure.WaitGainedTurn)) { continue; }
                 int stacks = figure.Debuffs.Get(effect) - 1;
                 if (stacks == 0) { figure.Debuffs.Remove(effect); } else { figure.Debuffs.Set(effect, stacks); }
                 checks = true;
             }
+            figure.FreshEffects = 0;
             return checks;
         }
 
@@ -680,7 +688,8 @@ namespace WarcryBot
             rock.Removed = false;
             rock.TeamUnit = false;
             rock.Debuffs = new StatusDict();
-            rock.Debuffs.Add((int)SE.Decay, 3);
+            rock.FreshEffects = 0;
+            Gain(rock, rock.Debuffs, (int)SE.Decay, 3);
             Figures.Add(rock);
 
             CheckForSurroundKill(rock);
@@ -709,7 +718,7 @@ namespace WarcryBot
         private bool Rejuvinate(BotFigure figure, BotFigure target)
         {
             if (!IsOwnAndNotInInfirmary(figure, target) || !target.CanReceiveEffects || !IsNextTo(figure, target)) { return false; }
-            target.Buffs.Set((int)SE.AttackUp, target.Buffs.Get((int)SE.AttackUp) + 2);
+            Gain(target, target.Buffs, (int)SE.AttackUp, 2);
             TakeEffect(target);
             return true;
         }

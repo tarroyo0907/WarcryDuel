@@ -438,7 +438,7 @@ namespace WarcryBot
             Mix(state.Turn);
             foreach (BotFigure figure in new[] { attacker, defender })
             {
-                Mix(figure.Index); Mix(figure.Tile); Mix(figure.Hp); Mix(figure.Atk); Mix(figure.Def); Mix(figure.WaitGainedTurn);
+                Mix(figure.Index); Mix(figure.Tile); Mix(figure.Hp); Mix(figure.Atk); Mix(figure.Def); Mix(figure.FreshEffects);
                 for (int i = 0; i < figure.Cooldowns.Length; i++) { Mix(figure.Cooldowns[i]); }
                 for (int i = 0; i < figure.Buffs.Count; i++) { Mix(figure.Buffs.KeyAt(i) * 1000 + figure.Buffs.ValueAt(i)); }
                 Mix(-1);

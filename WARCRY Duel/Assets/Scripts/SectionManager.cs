@@ -159,8 +159,8 @@ public class SectionManager : NetworkBehaviour
             // The unit leaving the infirmary sits out its owner's next turn
             if (move.from.name == "Infirmary")
             {
-                move.unit.debuffs[FigurineEffect.StatusEffects.Wait] = GameRules.WaitStacksOnLeavingInfirmary;
-                move.unit.waitGainedTurn = Multiplayer_GameManager.Instance.currentTurn;
+                move.unit.debuffs.Remove(FigurineEffect.StatusEffects.Wait);     // never more than this one
+                move.unit.GainDebuff(FigurineEffect.StatusEffects.Wait, GameRules.WaitStacksOnLeavingInfirmary);
             }
             move.unit.CurrentSpacePos = move.to.gameObject;
         }

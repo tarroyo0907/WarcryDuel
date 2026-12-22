@@ -155,7 +155,7 @@ namespace WarcryBot
         public bool Spawnable, AbleToFight, Defeated, LifestealAbility;
         public bool CanReceiveEffects = true;   // Figurine.canReceiveEffects
         public bool TeamUnit;           // in its player's PlayerTeamUnits, so its cooldowns tick
-        public int WaitGainedTurn;      // Figurine.waitGainedTurn
+        public int FreshEffects;        // Figurine.freshEffects, one bit per StatusEffects value
 
         public BotMove[] Moves;         // move1..move3
         public int[] CooldownKey;       // moveCooldowns is keyed by move asset: slots holding the same move share one entry

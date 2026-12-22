@@ -175,7 +175,7 @@ public class MoveManager : NetworkBehaviour
         Figurine playerFigurine = (Figurine)parameters[0];
         Figurine enemyFigurine = (Figurine)parameters[1];
 
-        playerFigurine.incomingEffect.SelfBuffsToApply.Add(FigurineEffect.StatusEffects.Stealth, 2);
+        playerFigurine.incomingEffect.SelfBuffsToApply.Add(FigurineEffect.StatusEffects.Stealth, 1);
         playerFigurine.incomingEffect.BlockIncomingDamage = true;
         yield return new WaitForSeconds(MoveDelay);
         enemyFigurine.TakeEffect();

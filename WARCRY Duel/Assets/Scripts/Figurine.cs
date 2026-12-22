@@ -74,8 +74,9 @@ public class Figurine : NetworkBehaviour
 
     public Dictionary<FigurineMove, int> moveCooldowns;
 
-    // Multiplayer_GameManager.currentTurn when this figure last gained Wait (GameRules.WaitWearsOff)
-    public int waitGainedTurn;
+    // Effects gained during this figure's owner's current turn, which skip the tick at the end of
+    // it (GameRules.GainedOnOwnTurn). Only the server's copy is used.
+    public readonly HashSet<FigurineEffect.StatusEffects> freshEffects = new HashSet<FigurineEffect.StatusEffects>();
     #endregion
 
     #region Properties
@@ -170,9 +171,9 @@ public class Figurine : NetworkBehaviour
     #region Inflict Status Effect
     public void InflictStatusEffect(MultiplayerBattleState previousState, MultiplayerBattleState newState)
     {
-        // if it's the player's turn
+        // At the end of the owner's turn
         int figureOwnerID = int.Parse(team.Replace("Player ", ""));
-        if (figureOwnerID == (int) newState)
+        if (figureOwnerID == (int) previousState)
         {
             InflictStatusEffectServerRpc();
         }
@@ -183,9 +184,11 @@ public class Figurine : NetworkBehaviour
     {
         // Loops over copies: a tick can remove its effect, which would make an index-based
         // loop skip the effect after it
+        // Effects gained during the turn that just ended wait for the next one
         // Inflicts all Buffs
         foreach (FigurineEffect.StatusEffects statusEffect in buffs.Keys.ToList())
         {
+            if (freshEffects.Contains(statusEffect)) { continue; }
 
             // Inflict Status Effect On Server
             StartCoroutine(InflictBuffCoroutine((int)statusEffect));
@@ -197,6 +200,7 @@ public class Figurine : NetworkBehaviour
         // Inflicts All Debuffs
         foreach (FigurineEffect.StatusEffects statusEffect in debuffs.Keys.ToList())
         {
+            if (freshEffects.Contains(statusEffect)) { continue; }
 
             // Inflict Status Effect On Server
             StartCoroutine(InflictDebuffCoroutine((int)statusEffect));
@@ -204,6 +208,22 @@ public class Figurine : NetworkBehaviour
             // Inflict Status Effect on Clients
             InflictDebuffClientRpc((int)statusEffect);
         }
+
+        freshEffects.Clear();
+    }
+
+    // Every status effect a figure gains goes through these, so it's known when it was gained
+    public void GainBuff(FigurineEffect.StatusEffects effect, int stacks) { GainEffect(buffs, effect, stacks); }
+    public void GainDebuff(FigurineEffect.StatusEffects effect, int stacks) { GainEffect(debuffs, effect, stacks); }
+
+    private void GainEffect(Dictionary<FigurineEffect.StatusEffects, int> effects, FigurineEffect.StatusEffects effect, int stacks)
+    {
+        if (!effects.ContainsKey(effect) &&
+            GameRules.GainedOnOwnTurn(int.Parse(team.Replace("Player ", "")), (int)Multiplayer_GameManager.Instance.GameBattleState))
+        {
+            freshEffects.Add(effect);
+        }
+        effects[effect] = effects.GetValueOrDefault(effect) + stacks;
     }
 
     [ClientRpc]
@@ -298,13 +318,6 @@ public class Figurine : NetworkBehaviour
             yield break;
         }
 
-        // Wait stays until its owner's next turn has ended
-        if (statusEffect == FigurineEffect.StatusEffects.Wait &&
-            !GameRules.WaitWearsOff(Multiplayer_GameManager.Instance.currentTurn, waitGainedTurn))
-        {
-            yield break;
-        }
-
         debuffs[statusEffect]--;
 
         if (debuffs[statusEffect] == 0)
@@ -382,28 +395,12 @@ public class Figurine : NetworkBehaviour
 
         foreach (KeyValuePair<FigurineEffect.StatusEffects, int> selfBuff in incomingEffect.SelfBuffsToApply)
         {
-            try
-            {
-                buffs.Add(selfBuff.Key, selfBuff.Value);
-            }
-            catch (Exception)
-            {
-                buffs[selfBuff.Key] += selfBuff.Value;
-            }
-
+            GainBuff(selfBuff.Key, selfBuff.Value);
         }
 
         foreach (KeyValuePair<FigurineEffect.StatusEffects, int> selfDebuff in incomingEffect.SelfDebuffsToApply)
         {
-            try
-            {
-                debuffs.Add(selfDebuff.Key, selfDebuff.Value);
-            }
-            catch (Exception)
-            {
-                debuffs[selfDebuff.Key] += selfDebuff.Value;
-            }
-
+            GainDebuff(selfDebuff.Key, selfDebuff.Value);
         }
 
         foreach (KeyValuePair<FigurineEffect.StatusEffects, int> selfBuff in incomingEffect.SelfBuffsToRemove)
@@ -429,28 +426,12 @@ public class Figurine : NetworkBehaviour
         // Appends the enemies status effects after
         foreach (KeyValuePair<FigurineEffect.StatusEffects, int> enemyBuff in incomingEffect.EnemyBuffsToApply)
         {
-            try
-            {
-                buffs.Add(enemyBuff.Key, enemyBuff.Value);
-            }
-            catch (Exception)
-            {
-                buffs[enemyBuff.Key] += enemyBuff.Value;
-            }
-
+            GainBuff(enemyBuff.Key, enemyBuff.Value);
         }
 
         foreach (KeyValuePair<FigurineEffect.StatusEffects, int> enemyDebuff in incomingEffect.EnemyDebuffsToApply)
         {
-            try
-            {
-                debuffs.Add(enemyDebuff.Key, enemyDebuff.Value);
-            }
-            catch (Exception)
-            {
-                debuffs[enemyDebuff.Key] += enemyDebuff.Value;
-            }
-
+            GainDebuff(enemyDebuff.Key, enemyDebuff.Value);
         }
         }
 

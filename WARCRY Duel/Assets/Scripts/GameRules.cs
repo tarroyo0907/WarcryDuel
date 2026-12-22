@@ -29,6 +29,12 @@ public static class GameRules
     #endregion
 
     #region Status effects
+    // Every status effect ticks (deals its damage, then loses a stack) at the END of its owner's
+    // turn. One gained during that same turn skips that tick, so each stack always lasts through
+    // the end of the owner's next turn, whoever's turn it was gained on. More stacks of an effect
+    // the figure already has don't delay the ones it had.
+    public static bool GainedOnOwnTurn(int owner, int playerWhoseTurnItIs) { return owner == playerWhoseTurnItIs; }
+
     public const int BurnDamage = 2;
 
     public static int BleedDamage(int totalHealth) { return (int)(totalHealth * 0.1); }
@@ -40,13 +46,6 @@ public static class GameRules
     public const int WaitStacksOnLeavingInfirmary = 1;
 
     public static bool WaitBlocksMovement(int waitStacks) { return waitStacks >= 1; }
-
-    // Wait stays until its owner's next turn has ended. Effects tick at the start of the
-    // owner's turn, so a Wait stack only comes off at a turn start once its owner has had a
-    // whole turn since gaining it: more than two turns after the turn it was gained in.
-    // Gained on the opponent's turn g, it blocks turn g+1 and comes off at g+3; gained on the
-    // owner's own turn g, it blocks g+2 and comes off at g+4.
-    public static bool WaitWearsOff(int currentTurn, int gainedTurn) { return currentTurn - gainedTurn > 2; }
 
     public static bool WaitBlocksMovement(Dictionary<FigurineEffect.StatusEffects, int> debuffs)
     {

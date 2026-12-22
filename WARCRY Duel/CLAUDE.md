@@ -188,7 +188,7 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
   it soon** leaves a 0-HP figure fully selectable/movable on the board until
   one eventually fires. This is what broke status-effect kills (e.g. Burn
   ticking a figure to 0 via `Figurine.InflictDebuffCoroutine`, which runs
-  off `Multiplayer_GameManager.OnChangeTurn` at the *start* of a turn, well
+  off `Multiplayer_GameManager.OnChangeTurn` as the turn changes, well
   before any of those four events would naturally fire) — the figure stayed
   on the board and interactable until the player happened to move some
   other figure. Fixed by adding a dedicated `Figurine.OnDefeatedByStatusEffect`
@@ -211,7 +211,7 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
 ## Shared rules and the bot's model of the game
 
 - `Assets/Scripts/GameRules.cs` holds rule calculations used by both the real game
-  and the offline bot: damage and defense, Attack Up, status tick amounts, the Wait
+  and the offline bot: damage and defense, Attack Up, status tick amounts and timing, the Wait
   rule, which moves a figure can pick in a fight, reachable tiles, and where the
   infirmary bench shuffle starts. Change a rule there and both sides follow.
 - `Assets/Scripts/Bot/` is the bot's own plain C# copy of the game (`BotGameState`),
@@ -248,7 +248,14 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
   ability means adding a correctly-named method/`case` to match the asset's
   name field exactly, not the other way around.
 
-## Status effects: `PersistentEffects` opts out of per-turn decay
+## Status effects: one timing rule, and `PersistentEffects` opts out
+
+- Every effect, damage included, ticks at the **end of its owner's turn** (driven by
+  `OnChangeTurn`, so the other player's turn has already begun). An effect gained during
+  the owner's own turn skips that turn's tick (`Figurine.freshEffects`), so each stack
+  lasts through the end of the owner's next turn. Always add effects with
+  `Figurine.GainBuff` / `GainDebuff`, not by writing to the dictionaries, or a new one
+  loses a stack too early. `BotGameState.Gain` is the bot's copy.
 
 - Every status effect normally loses one stack per turn via `buffs[statusEffect]--`
   / `debuffs[statusEffect]--` in `Figurine.InflictBuffCoroutine` /

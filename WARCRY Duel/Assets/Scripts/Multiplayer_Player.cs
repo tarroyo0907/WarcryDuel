@@ -800,7 +800,7 @@ public class Multiplayer_Player : NetworkBehaviour
                 NetworkObject wallNetworkObject = prefabInstance.GetComponent<NetworkObject>();
                 wallNetworkObject.Spawn();
                 wallFigurine.name = wallFigurine.Team + " - " + wallFigurine.name;
-                wallFigurine.debuffs.Add(FigurineEffect.StatusEffects.Decay, 3);
+                wallFigurine.GainDebuff(FigurineEffect.StatusEffects.Decay, 3);
                 wallFigurine.CheckForSurroundKill();
                 FortificationClientRpc(originalName, wallFigurine.name);
                 return true;
@@ -919,7 +919,7 @@ public class Multiplayer_Player : NetworkBehaviour
 
                 // Rejuvinate Effect
                 FigurineEffect.StatusEffects statusEffect = FigurineEffect.StatusEffects.AttackUp;
-                clickedFigurine.buffs[statusEffect] = clickedFigurine.buffs.GetValueOrDefault(statusEffect) + 2;
+                clickedFigurine.GainBuff(statusEffect, 2);
                 clickedFigurine.TakeEffect();
                 ApplyBuffClientRpc(clickedFigurine.name, statusEffect, 2);
                 return true;
