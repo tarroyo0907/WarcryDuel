@@ -39,6 +39,7 @@ namespace WarcryBot
             public double WaitPenalty = 15;
             public double CooldownTurn = 2;
             public double Lead = 600;              // for having all the strength in play: even trades help whoever is ahead
+            public bool GuardSpawnFromFront = true; // its own unit on its spawn point (bench not empty) costs more than leaving it open
         }
 
         public readonly Weights W;
@@ -256,7 +257,7 @@ namespace WarcryBot
             // leaving it open: guarding it from in front keeps the bench free.
             double perSpawn = W.SpawnBlocked + W.SpawnBlockedPerBenchUnit * benchUnits;
             double enemyThere = W.SpawnBlocked * W.EnemyOnSpawnFactor + W.EnemyBlockPerBenchUnit * benchUnits;
-            double ownThere = benchUnits > 0 ? Math.Max(perSpawn, enemyThere * W.SpawnThreatFactor + W.SpawnBlocked) : perSpawn;
+            double ownThere = benchUnits > 0 && W.GuardSpawnFromFront ? Math.Max(perSpawn, enemyThere * W.SpawnThreatFactor + W.SpawnBlocked) : perSpawn;
             double penalty = 0;
             int blocked = 0;
             foreach (int tile in spawnPoints[player])
