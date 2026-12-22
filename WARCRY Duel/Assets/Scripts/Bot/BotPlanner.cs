@@ -523,15 +523,16 @@ namespace WarcryBot
         }
 
         // A fight in a live battle: the same guessing game, with each outcome judged after the
-        // opponent's best reply when the bot looks two turns ahead
+        // opponent's best reply when the bot looks two turns ahead. Unlike in planning, big hits
+        // cost extra, and so does wasting a block on a small one (WeighBigHits)
         public double BattleValue(BotGameState state, BotFigure attacker, BotFigure defender, out (List<int> slots, double[] odds) myMix)
         {
-            if (Depth < 2) { return FightValue(state, attacker, defender, out myMix); }
+            if (Depth < 2) { return FightValue(state, attacker, defender, after => evaluator.Evaluate(after, me), out myMix, true); }
             BotPlanner opponent = new BotPlanner(BotGameState.Other(me), evaluator, random.Next());
             return FightValue(state, attacker, defender, after => AfterReply(after, opponent), out myMix, true);
         }
 
-        private double FightValue(BotGameState state, BotFigure attacker, BotFigure defender, Func<BotGameState, double> judge, out (List<int> slots, double[] odds) myMix, bool parallel = false)
+        private double FightValue(BotGameState state, BotFigure attacker, BotFigure defender, Func<BotGameState, double> judge, out (List<int> slots, double[] odds) myMix, bool live = false)
         {
             myMix = (null, null);
             List<int> attackerSlots = state.UsableFightMoves(attacker);
@@ -544,6 +545,8 @@ namespace WarcryBot
 
             // payoff[mine, theirs], from the bot's side
             double[,] payoff = new double[mySlots.Count, theirSlots.Count];
+            double[,] healthLost = new double[mySlots.Count, theirSlots.Count];
+            BotFigure mine = iAttack ? attacker : defender;
             bool legal = true;
             void Cell(int cell)
             {
@@ -557,15 +560,51 @@ namespace WarcryBot
                     return;
                 }
                 payoff[i, j] = judge(after);
+                if (live) { healthLost[i, j] = HealthShareLost(state, mine, after.Figures[mine.Index]); }
             }
             int cells = mySlots.Count * theirSlots.Count;
-            if (parallel) { System.Threading.Tasks.Parallel.For(0, cells, Cell); }
+            if (live) { System.Threading.Tasks.Parallel.For(0, cells, Cell); }
             else { for (int cell = 0; cell < cells && legal; cell++) { Cell(cell); } }
             if (!legal) { return double.NaN; }
+            if (live) { WeighBigHits(payoff, healthLost); }
 
             double[] odds = SolveZeroSum(payoff, out double value);
             myMix = (mySlots, odds);
             return value;
+        }
+
+        // The share of its full health a figure lost in a fight; all it had left if it was knocked out
+        private static double HealthShareLost(BotGameState state, BotFigure before, BotFigure after)
+        {
+            bool knockedOut = after.Removed || after.Tile < 0 || state.Board.NameHasInfirmary[after.Tile];
+            int lost = knockedOut ? before.Hp : Math.Max(0, before.Hp - after.Hp);
+            return (double)lost / Math.Max(1, before.MaxHp);
+        }
+
+        // What the board score misses about a big hit. Taking one costs extra, growing with the
+        // square of the share lost. And blocking a lesser move costs extra while the big hit is
+        // still to come, since the block will be on cooldown when it lands. Both sides then mix as
+        // usual, so the bot blocks big hits more often but never so predictably that baiting pays.
+        private void WeighBigHits(double[,] payoff, double[,] healthLost)
+        {
+            int rows = payoff.GetLength(0), columns = payoff.GetLength(1);
+            double[] most = new double[columns];   // the most each of their moves can take
+            int big = 0;
+            for (int c = 0; c < columns; c++)
+            {
+                for (int r = 0; r < rows; r++) { most[c] = Math.Max(most[c], healthLost[r, c]); }
+                if (most[c] > most[big]) { big = c; }
+            }
+
+            for (int r = 0; r < rows; r++)
+            {
+                bool blocks = most[big] > 0 && healthLost[r, big] <= 0;
+                for (int c = 0; c < columns; c++)
+                {
+                    payoff[r, c] -= evaluator.W.BigHit * healthLost[r, c] * healthLost[r, c];
+                    if (blocks && most[c] * 1.5 <= most[big]) { payoff[r, c] -= evaluator.W.BaitedBlock * most[big]; }
+                }
+            }
         }
 
         // The row player's best mix in a zero-sum game, and what it guarantees, by fictitious play

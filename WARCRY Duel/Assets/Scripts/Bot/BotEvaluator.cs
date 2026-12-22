@@ -33,12 +33,15 @@ namespace WarcryBot
             public double TwoThreats = 600;        // two or more: hard to block both
             public double Guard = 20;              // a figure on a tile next to its own goal (up to two)
             public double GoalSitter = 60;         // a figure standing on its own goal
-            public double BuffStack = 4;
+            public double BuffStack = 4;           // a buff or debuff with no price of its own below
+            public double EffectHits = 1;          // hits a stack of Attack Up, Defense Up or Defense Down is expected to change (0: flat price instead)
             public double LifestealStack = 8;
             public double DebuffStack = 6;
             public double WaitPenalty = 15;
             public double CooldownTurn = 2;
             public double Lead = 600;              // for having all the strength in play: even trades help whoever is ahead
+            public double BigHit = 60;             // picking a move in a live fight: extra cost of losing a full health bar, by the square of the share lost
+            public double BaitedBlock = 10;        // same: a block spent on a lesser hit while their big one stays ready, per full health bar that one takes
             public bool GuardSpawnFromFront = true; // its own unit on its spawn point (bench not empty) costs more than leaving it open
         }
 
@@ -331,18 +334,41 @@ namespace WarcryBot
             for (int i = 0; i < figure.Buffs.Count; i++)
             {
                 int stacks = figure.Buffs.ValueAt(i);
-                value += (figure.Buffs.KeyAt(i) == (int)SE.Lifesteal ? W.LifestealStack : W.BuffStack) * stacks;
+                int buff = figure.Buffs.KeyAt(i);
+                double each = buff == (int)SE.Lifesteal ? W.LifestealStack : W.BuffStack;
+                if (W.EffectHits > 0 && (buff == (int)SE.AttackUp || buff == (int)SE.DefenseUp)) { value += StatEffectValue(figure, buff, stacks); }
+                else { value += each * stacks; }
             }
             for (int i = 0; i < figure.Debuffs.Count; i++)
             {
                 if (figure.Debuffs.KeyAt(i) == (int)SE.Wait) { value -= W.WaitPenalty; }
-                else { value -= W.DebuffStack * figure.Debuffs.ValueAt(i); }
+                else
+                {
+                    bool priced = W.EffectHits > 0 && figure.Debuffs.KeyAt(i) == (int)SE.DefenseDown;
+                    int stacks = figure.Debuffs.ValueAt(i);
+                    value -= priced ? StatEffectValue(figure, (int)SE.DefenseDown, stacks) : W.DebuffStack * stacks;
+                }
             }
             for (int slot = 0; slot < 3; slot++)
             {
                 if (figure.Moves[slot] != null) { value -= W.CooldownTurn * figure.GetCooldown(slot); }
             }
             return value;
+        }
+
+        // What stacks are worth on later turns: the health they save, cost or take per hit, from
+        // the real damage rules, so a change to a unit's stats or to the rules carries over.
+        // Past three they count for a quarter: they rarely last long enough to matter.
+        private double StatEffectValue(BotFigure figure, int effect, int stacks)
+        {
+            const double TypicalHealth = 20;       // of whoever the figure hits
+            double hits = W.EffectHits * (Math.Min(stacks, 3) + 0.25 * Math.Max(0, stacks - 3));
+            if (effect == (int)SE.AttackUp)
+            {
+                return hits * W.Health * (GameRules.AttackWithBuffs(figure.Atk, true) - figure.Atk) / TypicalHealth;
+            }
+            int defense = GameRules.Defense(figure.Def, effect == (int)SE.DefenseUp, effect == (int)SE.DefenseDown);
+            return hits * W.Health * Math.Abs(defense - figure.Def) / Math.Max(1, figure.MaxHp);
         }
 
         // Pushback: send the enemy figure as far from the goal it's heading for as possible
