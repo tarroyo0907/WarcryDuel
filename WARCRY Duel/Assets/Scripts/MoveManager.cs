@@ -110,6 +110,17 @@ public class MoveManager : NetworkBehaviour
     }
 
     #region Moves
+    // The move given to a figure that can't fight (isAbleToFight off, e.g. the rock). It does
+    // nothing itself, but still resolves the other figure's queued effects like every move does:
+    // without this, a Smokebomb or Block used against a rock stayed queued and fired in a later fight.
+    IEnumerator EmptyMove(object[] parameters)
+    {
+        Figurine enemyFigurine = (Figurine)parameters[1];
+
+        yield return new WaitForSeconds(MoveDelay);
+        enemyFigurine.TakeEffect();
+    }
+
     IEnumerator Slash(object[] parameters)
     {
         Figurine playerFigurine = (Figurine) parameters[0];

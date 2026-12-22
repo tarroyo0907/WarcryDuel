@@ -558,6 +558,12 @@ public class Multiplayer_Player : NetworkBehaviour
                         return false;
                     }
 
+                    // A figure that can't fight (the rock) can be attacked but never starts a fight
+                    if (!selectedFigurine.isAbleToFight)
+                    {
+                        return false;
+                    }
+
                     // Starts Attack Sequence
                     Debug.Log("Starting Battle Attack Sequence");
 

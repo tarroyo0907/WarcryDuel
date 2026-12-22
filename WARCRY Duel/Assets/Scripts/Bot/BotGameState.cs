@@ -291,10 +291,10 @@ namespace WarcryBot
         #endregion
 
         #region Fights
-        // DetectAttackFigure's checks: never from the bench or the infirmary
+        // DetectAttackFigure's checks: never from the bench or the infirmary, never by a figure that can't fight
         public bool CanAttackWith(BotFigure attacker, BotFigure target)
         {
-            if (IsOver || attacker.Removed || target.Removed || attacker.Owner != Turn || !CanAttack) { return false; }
+            if (IsOver || attacker.Removed || target.Removed || attacker.Owner != Turn || !CanAttack || !attacker.AbleToFight) { return false; }
             if (target.Owner == attacker.Owner || Board.ParentHasBench[attacker.Tile]) { return false; }
             return Targets(attacker).Contains(target);
         }

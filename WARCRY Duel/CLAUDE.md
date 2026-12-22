@@ -271,6 +271,12 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
   Rose on your own rock removed its Decay and the rock stayed forever.
 - A new external move or status source that targets a figure directly (not through
   `TakeEffect`) needs the same check, and so does its copy in `BotGameState`.
+- `isAbleToFight` (also off for the rock): the figure can be attacked but never starts a
+  fight (`DetectAttackFigure`, `BotGameState.CanAttackWith`). In a fight it gets the Empty
+  Move, whose `MoveManager.EmptyMove` coroutine does nothing but land `TakeEffect` on the
+  other figure. Every fight move must do that: the other figure's own queued effects
+  (Smokebomb's block and Stealth, Block, Enduring Defense) only apply then, and before
+  `EmptyMove` existed they stayed queued and fired in a later fight.
 
 ## Bench / infirmary logic runs redundantly on all three peers, not server-authoritatively
 

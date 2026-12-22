@@ -26,8 +26,9 @@ namespace WarcryBot
             Id = System.Enum.TryParse(name.Replace(" ", ""), out MoveId id) ? id : MoveId.Unknown;
         }
 
-        // A move with no coroutine in MoveManager (the Empty Move) does nothing at all
-        public bool HasCoroutine { get { return Id != MoveId.Unknown && Id != MoveId.EmptyMove; } }
+        // A move with no coroutine in MoveManager does nothing at all. The Empty Move has one: it
+        // queues nothing but still lands TakeEffect on the other figure, like every move
+        public bool HasCoroutine { get { return Id != MoveId.Unknown; } }
     }
 
     // A small ordered list of (key, stacks), like the Dictionaries in FigurineEffect: Add fails on a
