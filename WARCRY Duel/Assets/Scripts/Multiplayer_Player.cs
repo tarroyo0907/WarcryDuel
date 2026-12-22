@@ -160,6 +160,29 @@ public class Multiplayer_Player : NetworkBehaviour
     [ServerRpc]
     public void PlayerInteractServerRpc(string hitName, ServerRpcParams serverRpcParams = default)
     {
+        // Every click gets an answer, even one that's ignored or fails: the player can't click
+        // again until it arrives, so a missing answer would lock them out for the rest of the match
+        try
+        {
+            HandleInteraction(hitName, serverRpcParams);
+        }
+        finally
+        {
+            AllowInteractionClientRpc(new ClientRpcParams
+            {
+                Send = new ClientRpcSendParams { TargetClientIds = new ulong[] { serverRpcParams.Receive.SenderClientId } }
+            });
+        }
+    }
+
+    [ClientRpc]
+    private void AllowInteractionClientRpc(ClientRpcParams clientRpcParams = default)
+    {
+        canInteract = true;
+    }
+
+    private void HandleInteraction(string hitName, ServerRpcParams serverRpcParams)
+    {
         // Checks if it's the clients turn
         ulong senderClientID = serverRpcParams.Receive.SenderClientId;
         GameObject hit = GameObject.Find(hitName);
@@ -227,7 +250,6 @@ public class Multiplayer_Player : NetworkBehaviour
     private void OnPlayerInteractCompleteClientRpc(string hitName, ClientRpcParams clientRpcParams = default)
     {
         GameObject hitObject = GameObject.Find(hitName);
-        canInteract = true;
 
         if (hitObject.tag == "Figurine")
         {
