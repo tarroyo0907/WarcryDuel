@@ -67,6 +67,7 @@ namespace WarcryBot
         public int Beam = 16;               // how many of its own turns get the reply search
         public int DeepBeam = 6;            // how many of the best of those get the third step
         public int ReplyBeam = 3;           // the opponent replies tried in the third step
+        public int GoalReplies = 4;         // plus up to this many that threaten the bot's goal, however they look (0: off)
         public int TimeBudgetMs = 3000;     // stop searching after this, keeping the best so far
         public bool VariedBeam = true;      // look deeper at turns that move different figures, not only the top scores
         public bool RepeatByFormation = true;   // what counts as repeating: the bot's units on the same tiles (false: the whole position, health included)
@@ -314,6 +315,7 @@ namespace WarcryBot
                             double value = deep[k] - Penalties(ranked[i].candidate, couldMove) + jitter[i];
                             if (value > bestScore) { best = ranked[i].candidate; bestScore = value; }
                         }
+                        if (GoalReplies > 0 && Losing(bestScore)) { FindEscape(ranked, order, deepCount, mixes, opponent, clock, couldMove, ref best, ref bestScore, ref searched); }
                         return Plan(best, bestScore, candidates.Count, searched, clock.ElapsedMilliseconds);
                     }
                 }
@@ -330,6 +332,42 @@ namespace WarcryBot
             }
 
             return Plan(best, bestScore, candidates.Count, searched, clock.ElapsedMilliseconds);
+        }
+
+        // Every turn looked at so far loses, so the rest get a look too, until one doesn't or time runs out
+        private void FindEscape(List<(Candidate candidate, double score)> ranked, List<int> order, int from, (List<int> slots, double[] odds)[] mixes,
+                                BotPlanner opponent, System.Diagnostics.Stopwatch clock, bool couldMove, ref Candidate best, ref double bestScore, ref int searched)
+        {
+            List<int> rest = order.GetRange(from, order.Count - from);
+            for (int i = 0; i < ranked.Count; i++) { if (!order.Contains(i)) { rest.Add(i); } }
+
+            const int Batch = 8;
+            for (int start = 0; start < rest.Count && Losing(bestScore) && clock.ElapsedMilliseconds < TimeBudgetMs; start += Batch)
+            {
+                int size = Math.Min(Batch, rest.Count - start), first = start;
+                double[] values = new double[size];
+                System.Threading.Tasks.Parallel.For(0, size, k =>
+                {
+                    int i = rest[first + k];
+                    Candidate candidate = ranked[i].candidate;
+                    if (!candidate.IsFight) { values[k] = AfterReplyAndAnswer(candidate.End, opponent, false); return; }
+                    (List<int> slots, double[] odds) mix = i < mixes.Length ? mixes[i] : (null, null);
+                    if (mix.slots == null)
+                    {
+                        BotGameState before = candidate.BeforeFight;
+                        FightValue(before, before.Figures[candidate.Attacker], before.Figures[candidate.Defender], out mix);
+                    }
+                    values[k] = DeepFight(candidate, mix, opponent, false);
+                });
+                for (int k = 0; k < size; k++)
+                {
+                    if (double.IsNaN(values[k])) { continue; }
+                    searched++;
+                    Candidate candidate = ranked[rest[first + k]].candidate;
+                    double value = values[k] - Penalties(candidate, couldMove);
+                    if (value > bestScore) { best = candidate; bestScore = value; }
+                }
+            }
         }
 
         private static int MoverOf(List<BotAction> actions)
@@ -382,16 +420,72 @@ namespace WarcryBot
             replies.Sort((x, y) => y.Static.CompareTo(x.Static));
 
             double worst = double.MaxValue;
-            for (int r = 0; r < Math.Min(ReplyBeam, replies.Count); r++)
+            foreach (Candidate reply in RepliesToAnswer(state, replies))
             {
                 if (!mustFinish && Late()) { return double.NaN; }
-                Candidate reply = replies[r];
                 double value = reply.IsFight
                     ? FightValue(reply.BeforeFight, reply.BeforeFight.Figures[reply.Attacker], reply.BeforeFight.Figures[reply.Defender], BestAnswer, out _)
                     : BestAnswer(reply.End);
                 if (!double.IsNaN(value)) { worst = Math.Min(worst, value); }
+                if (Losing(worst)) { break; }       // no need to look for anything worse
             }
             return worst == double.MaxValue ? evaluator.Evaluate(state, me) : worst;
+        }
+
+        private bool Losing(double value) { return value <= -evaluator.W.WinNextMove * 0.5; }
+
+        // The opponent's best-looking replies, plus the ones that go for the bot's goal: attacking
+        // the unit on it or one shielding it, or stepping within reach of it. Those can win the
+        // game a turn later while looking ordinary as the turn ends, so they always get checked.
+        private List<Candidate> RepliesToAnswer(BotGameState state, List<Candidate> bestFirst)
+        {
+            int top = Math.Min(ReplyBeam, bestFirst.Count);
+            List<Candidate> chosen = bestFirst.GetRange(0, top);
+            if (GoalReplies <= 0) { return chosen; }
+
+            int goal = BotEvaluator.OwnGoal(state.Board, me);
+            HashSet<int> seen = new HashSet<int>();
+            foreach (Candidate reply in chosen) { seen.Add(ReplyKind(reply)); }
+
+            // Fights with the unit on the goal come first, then the rest, each best-looking first
+            int added = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                for (int r = top; r < bestFirst.Count && added < GoalReplies; r++)
+                {
+                    Candidate reply = bestFirst[r];
+                    bool atGoal = reply.IsFight && reply.BeforeFight.Figures[reply.Defender].Tile == goal;
+                    if (atGoal != (pass == 0) || seen.Contains(ReplyKind(reply)) || !OpensGoal(reply, goal)) { continue; }
+                    seen.Add(ReplyKind(reply));
+                    chosen.Add(reply);
+                    added++;
+                }
+            }
+            return chosen;
+        }
+
+        // Replies with the same fight, or the same figure moving without one, count as one kind
+        private static int ReplyKind(Candidate reply)
+        {
+            return reply.IsFight ? 1000 + reply.Attacker * 100 + reply.Defender : reply.Mover;
+        }
+
+        // Whether the opponent could step onto the bot's goal next turn, if a fight in this reply knocks its target out
+        private bool OpensGoal(Candidate reply, int goal)
+        {
+            BotGameState after = reply.IsFight ? reply.BeforeFight.Clone() : reply.End;
+            if (after == null) { return false; }
+            if (reply.IsFight)
+            {
+                after.Figures[reply.Defender].Removed = true;
+                after.Figures[reply.Defender].Tile = -1;
+            }
+            foreach (BotFigure figure in after.Figures)
+            {
+                if (figure.Removed || figure.Owner == me || figure.Spawnable || after.Board.ParentHasBench[figure.Tile]) { continue; }
+                if (evaluator.DistanceToGoal(figure) <= figure.Mp && after.PossiblePositions(figure).Contains(goal)) { return true; }
+            }
+            return false;
         }
 
         // The bot's best turn from here, judged as it ends

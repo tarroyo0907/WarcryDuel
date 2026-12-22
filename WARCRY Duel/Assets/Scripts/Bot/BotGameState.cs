@@ -27,6 +27,7 @@ namespace WarcryBot
 
         // SectionManager.defeatedFigurines: knocked out, but not sent to the infirmary yet
         public List<int> PendingDefeated = new List<int>();
+        public int[] KnockedOut = new int[3];       // [player] -> their units knocked out since the state was captured (the scoring counts them)
 
         // Multiplayer_Player.moveEffects, [1] and [2]: queued Pushback / Growing Flames
         public StatusDict[] PlayerMoveEffects = { null, new StatusDict(), new StatusDict() };
@@ -42,6 +43,7 @@ namespace WarcryBot
             copy.Figures = new List<BotFigure>(Figures.Count);
             foreach (BotFigure figure in Figures) { copy.Figures.Add(figure.Clone()); }
             copy.PendingDefeated = new List<int>(PendingDefeated);
+            copy.KnockedOut = (int[])KnockedOut.Clone();
             copy.PlayerMoveEffects = new StatusDict[] { null, PlayerMoveEffects[1].Clone(), PlayerMoveEffects[2].Clone() };
             return copy;
         }
@@ -205,6 +207,7 @@ namespace WarcryBot
         // slot, and put the figure in the last slot. The unit leaving "Infirmary" gets Wait.
         private void SendToInfirmary(BotFigure figure)
         {
+            KnockedOut[figure.Owner]++;
             figure.Hp = figure.MaxHp;
             figure.Defeated = false;
             figure.Buffs.Clear();       // UpdateFigureHPClientRpc, which also runs on the host

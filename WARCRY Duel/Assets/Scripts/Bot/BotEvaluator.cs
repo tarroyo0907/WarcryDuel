@@ -27,6 +27,7 @@ namespace WarcryBot
             public double NoMove = 60;             // ending a turn without moving when a move was possible
             public double Repeat = 40;             // per recent time the bot ended its turn with its units standing on these same tiles
             public double Rock = 5;
+            public double Knockout = 80;           // per unit knocked out during the search. With two units already in the infirmary a third pushes one back out at full health, so the material alone says a knockout gains almost nothing
             public double TurnsToGoal = 25;        // per turn of walking saved toward the enemy goal
             public double StepToGoal = 3;          // per tile closer, to break ties within a turn
             public double OneThreat = 120;         // a figure that can reach the goal on its next move
@@ -44,7 +45,9 @@ namespace WarcryBot
             public double Lead = 600;              // for having all the strength in play: even trades help whoever is ahead
             public double BigHit = 60;             // picking a move in a live fight: extra cost of losing a full health bar, by the square of the share lost
             public double BaitedBlock = 10;        // same: a block spent on a lesser hit while their big one stays ready, per full health bar that one takes
-            public bool GuardSpawnFromFront = true; // its own unit on its spawn point (bench not empty) costs more than leaving it open
+            public bool GuardSpawnFromFront = true; // its own unit on its spawn point (bench not empty) costs more than leaving it open...
+            public bool HoldThreatenedSpawn = true; // ...unless an enemy could step onto it the moment that unit left
+            public double SpawnLostHealth = 0.75;   // share of BlockerHealth added to a free spawn point the opponent can reach: they'd have to be fought off it
         }
 
         public readonly Weights W;
@@ -202,6 +205,8 @@ namespace WarcryBot
             int other = BotGameState.Other(me);
             score += W.Lead * (strength[me] - strength[other]) / (strength[me] + strength[other] + 1);
 
+            score += W.Knockout * (state.KnockedOut[other] - state.KnockedOut[me]);
+
             for (int player = 1; player <= 2; player++)
             {
                 double sign = player == me ? 1 : -1;
@@ -246,6 +251,23 @@ namespace WarcryBot
             }
         }
 
+        // Whether an enemy could step onto the tile with one move if the unit on it weren't there
+        private bool EnemyCouldTake(BotGameState state, int player, int tile, BotFigure[] occupant)
+        {
+            BotFigure holder = occupant[tile];
+            occupant[tile] = null;
+            bool[] reach = new bool[occupant.Length];
+            foreach (BotFigure figure in state.Figures)
+            {
+                if (figure.Removed || figure.Owner == player || figure.Spawnable || figure.Tile < 0) { continue; }
+                if (board.ParentHasBench[figure.Tile] || BotGameState.IsWaiting(figure)) { continue; }
+                Reach(figure, occupant, reach);
+                if (reach[tile]) { break; }
+            }
+            occupant[tile] = holder;
+            return reach[tile];
+        }
+
         // Occupied spawn points keep the bench from coming out: by the player's own figures or
         // rock, or worse, by the opponent's. Worse the more units are waiting on the bench.
         // A free spawn point the opponent can step onto with their next move (opponentReach,
@@ -262,7 +284,8 @@ namespace WarcryBot
             // An enemy on the spawn point, worse the more units it keeps on the bench; one that
             // could step onto a free spawn point next move counts for most of that. The player's
             // own unit standing there, with units waiting to come out, always costs more than
-            // leaving it open: guarding it from in front keeps the bench free.
+            // leaving it open: guarding it from in front keeps the bench free. The exception is when
+            // stepping off would hand it to an enemy: then holding it is the cheaper of the two.
             double perSpawn = W.SpawnBlocked + W.SpawnBlockedPerBenchUnit * benchUnits;
             double enemyThere = W.SpawnBlocked * W.EnemyOnSpawnFactor + W.EnemyBlockPerBenchUnit * benchUnits;
             double ownThere = benchUnits > 0 && W.GuardSpawnFromFront ? Math.Max(perSpawn, enemyThere * W.SpawnThreatFactor + W.SpawnBlocked) : perSpawn;
@@ -274,7 +297,8 @@ namespace WarcryBot
                 if (figure != null)
                 {
                     blocked++;
-                    penalty += figure.Owner == player ? ownThere : enemyThere;
+                    if (figure.Owner != player) { penalty += enemyThere; }
+                    else { penalty += W.HoldThreatenedSpawn && EnemyCouldTake(state, player, tile, occupant) ? perSpawn : ownThere; }
 
                     // Every hit on an enemy blocker is progress toward freeing the spawn point
                     if (figure.Owner != player && !figure.Spawnable)
@@ -284,7 +308,7 @@ namespace WarcryBot
                 }
                 else if (opponentReach != null && opponentReach[tile])
                 {
-                    penalty += enemyThere * W.SpawnThreatFactor;
+                    penalty += enemyThere * W.SpawnThreatFactor + W.BlockerHealth * W.SpawnLostHealth;
                 }
             }
             if (blocked > 0 && blocked == spawnPoints[player].Length) { penalty += W.BothSpawnsBlocked; }
