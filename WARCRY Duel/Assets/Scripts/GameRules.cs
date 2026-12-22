@@ -39,8 +39,8 @@ public static class GameRules
 
     public static int BleedDamage(int totalHealth) { return (int)(totalHealth * 0.1); }
 
-    // Fortification's rock stands through its owner's next two turns
-    public const int RockDecayStacks = 2;
+    // Fortification's rock stands through its owner's next three turns, blocking three enemy turns
+    public const int RockDecayStacks = 3;
 
     // Decay knocks the figure out on the tick that takes its last stack
     public static bool DecayKnocksOut(int decayStacks) { return decayStacks - 1 == 0; }
