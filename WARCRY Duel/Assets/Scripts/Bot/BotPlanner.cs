@@ -231,6 +231,15 @@ namespace WarcryBot
             List<Candidate> candidates = Collect(start, true, out _);
             bool couldMove = candidates.Exists(c => c.HasMove);
 
+            // A turn that wins right now is always the one to play, the shortest if there are several
+            Candidate win = null;
+            foreach (Candidate candidate in candidates)
+            {
+                if (candidate.End == null || candidate.End.Winner != me) { continue; }
+                if (win == null || candidate.Actions.Count < win.Actions.Count) { win = candidate; }
+            }
+            if (win != null) { return Plan(win, win.Static, candidates.Count, 0, clock.ElapsedMilliseconds); }
+
             // Ranked by how they look as the turn ends
             List<(Candidate candidate, double score)> ranked = new List<(Candidate, double)>();
             foreach (Candidate candidate in candidates)
@@ -389,7 +398,7 @@ namespace WarcryBot
         private double BestAnswer(BotGameState state)
         {
             if (state.IsOver || state.Turn != me) { return evaluator.Evaluate(state, me); }
-            return BestStaticValue(state);
+            return Math.Min(BestStaticValue(state), evaluator.W.WinLater);
         }
 
         // A fight the bot starts, three steps deep: it keeps the mix of moves it chose looking

@@ -12,6 +12,7 @@ namespace WarcryBot
         public sealed class Weights
         {
             public double Win = 100000;
+            public double WinLater = 90000;        // a win the search finds on the bot's next turn: good, but never as good as winning now
             public double WinNextMove = 50000;     // the player about to move can step onto the goal
             public double Figure = 100;            // a figure in play (on the board or bench)
             public double OnBoard = 45;            // extra for being out on the board rather than on the bench
