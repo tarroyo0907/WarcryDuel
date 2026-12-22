@@ -169,8 +169,9 @@ public class PFXManager : NetworkBehaviour
 
     private void ShowPossibleTargets(Figurine selectedFigurine)
     {
-        // Checks if the player can still attack this turn
-        if (Multiplayer_GameManager.Instance.CanAttack)
+        // Checks if the player can still attack this turn, and if this figure may start a fight
+        // from where it stands (the same check as the attack itself)
+        if (Multiplayer_GameManager.Instance.CanAttack && selectedFigurine.CanStartFight)
         {
             // Iterates through each possible target of the selected figurine
             Debug.Log("Showing Possible Targets!");

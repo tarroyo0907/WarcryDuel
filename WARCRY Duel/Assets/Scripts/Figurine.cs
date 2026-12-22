@@ -712,6 +712,14 @@ public class Figurine : NetworkBehaviour
     // Whether a Wait debuff stops this figure moving right now
     public bool IsWaiting { get { return GameRules.WaitBlocksMovement(debuffs); } }
 
+    // Whether this figure may start a fight from where it stands: never from the bench or the
+    // infirmary (both sit under a "Player N Bench" object), never if it can't fight (the rock).
+    // Used both for the attack itself and for the red target particles, so they always agree.
+    public bool CanStartFight
+    {
+        get { return isAbleToFight && currentSpacePos != null && !currentSpacePos.transform.parent.name.Contains("Bench"); }
+    }
+
     public void StoreOriginalAlignment()
     {
         // Stores its original alignment for later reference

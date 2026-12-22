@@ -551,15 +551,8 @@ public class Multiplayer_Player : NetworkBehaviour
                 // Checks if it is a possible target to your selected figurine
                 if (selectedFigurine.PossibleTargets.Contains(enemyFigure.gameObject))
                 {
-                    // Returns False if the figurine is attacking from a bench or the infirmary
-                    // (both sit under a "Player N Bench" object; the infirmary's own name has no "Bench")
-                    if (selectedFigurine.CurrentSpacePos.transform.parent.name.Contains("Bench"))
-                    {
-                        return false;
-                    }
-
-                    // A figure that can't fight (the rock) can be attacked but never starts a fight
-                    if (!selectedFigurine.isAbleToFight)
+                    // Never from the bench or the infirmary, never by a figure that can't fight (the rock)
+                    if (!selectedFigurine.CanStartFight)
                     {
                         return false;
                     }
