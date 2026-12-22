@@ -689,7 +689,7 @@ namespace WarcryBot
             rock.TeamUnit = false;
             rock.Debuffs = new StatusDict();
             rock.FreshEffects = 0;
-            Gain(rock, rock.Debuffs, (int)SE.Decay, 3);
+            Gain(rock, rock.Debuffs, (int)SE.Decay, GameRules.RockDecayStacks);
             Figures.Add(rock);
 
             CheckForSurroundKill(rock);

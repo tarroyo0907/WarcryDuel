@@ -800,7 +800,7 @@ public class Multiplayer_Player : NetworkBehaviour
                 NetworkObject wallNetworkObject = prefabInstance.GetComponent<NetworkObject>();
                 wallNetworkObject.Spawn();
                 wallFigurine.name = wallFigurine.Team + " - " + wallFigurine.name;
-                wallFigurine.GainDebuff(FigurineEffect.StatusEffects.Decay, 3);
+                wallFigurine.GainDebuff(FigurineEffect.StatusEffects.Decay, GameRules.RockDecayStacks);
                 wallFigurine.CheckForSurroundKill();
                 FortificationClientRpc(originalName, wallFigurine.name);
                 return true;
@@ -1040,7 +1040,7 @@ public class Multiplayer_Player : NetworkBehaviour
         Figurine wallFigurine = rockWallGO.GetComponent<Figurine>();
         // GetValueOrDefault + assignment instead of Add: tolerates being
         // called twice on the same figurine without throwing.
-        wallFigurine.debuffs[FigurineEffect.StatusEffects.Decay] = wallFigurine.debuffs.GetValueOrDefault(FigurineEffect.StatusEffects.Decay) + 3;
+        wallFigurine.debuffs[FigurineEffect.StatusEffects.Decay] = wallFigurine.debuffs.GetValueOrDefault(FigurineEffect.StatusEffects.Decay) + GameRules.RockDecayStacks;
     }
 
     [ClientRpc]
