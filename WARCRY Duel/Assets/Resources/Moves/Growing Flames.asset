@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: Growing Flames
   m_EditorClassIdentifier: 
   moveName: Growing Flames
-  moveDescription: Create flames that attacks the next 2 spaces in front of him.
-    Starting at 100% ATK for the first space and 200% ATK for the second space.
+  moveDescription: Deals 100% attack damage and 2 stacks of Burn to the enemy and to
+    every enemy unit next to it.
   moveIcon: {fileID: 21300000, guid: 1e069d71e66eeb340912c3176ba4d2e7, type: 3}
   moveCooldown: 3
   moveType: 1

@@ -55,9 +55,9 @@ public static class GameRules
     #endregion
 
     #region Fights
-    // Growing Flames hits the burned figure's teammates next to it for twice the base attack
-    // (no Attack Up) of the figure that used it
-    public static int GrowingFlamesSplashDamage(int userAttackStat) { return (int)(userAttackStat * 2.0f); }
+    // Growing Flames hits the burned figure's teammates next to it for the base attack
+    // (no Attack Up) of the figure that used it, and gives them 2 stacks of Burn
+    public static int GrowingFlamesSplashDamage(int userAttackStat) { return userAttackStat; }
 
     // The moves a figure can pick in a fight: off cooldown, not Passive or External, and
     // Deceptive Energy only with Lifesteal stacks to spend

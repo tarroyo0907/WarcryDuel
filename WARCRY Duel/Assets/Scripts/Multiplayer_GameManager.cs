@@ -802,7 +802,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
         yield return new WaitForSeconds(0.1f);
 
-        // If there are any adjacent figurines, apply damage to them: twice the base attack
+        // If there are any adjacent figurines, apply damage to them: the base attack
         // (no Attack Up) of the figure that used Growing Flames
         Figurine flamesUser = moveEffectUser.playerBattleFigure;
         if (adjacentFigurines.Count > 0)
