@@ -40,6 +40,10 @@ public class Figurine : NetworkBehaviour
     public int movementPoints;
     public bool isSpawnable;
     public bool isAbleToFight;
+    // Off for objects such as the Fortification rock: no healing, and no status effects
+    // gained or lost, from fights or External Moves. Damage still lands. A status it starts
+    // with (the rock's Decay) still ticks.
+    public bool canReceiveEffects = true;
     public FigurineMove move1;
     public FigurineMove move2;
     public FigurineMove move3;
@@ -362,7 +366,10 @@ public class Figurine : NetworkBehaviour
         }
         
 
-        // Appends the self status effects first
+        // Appends the self status effects first. A figure that can't receive effects skips every
+        // status change below, gained or removed.
+        if (canReceiveEffects)
+        {
         foreach (KeyValuePair<FigurineEffect.StatusEffects, int> selfBuff in incomingEffect.SelfBuffsToApply)
         {
             try
@@ -434,6 +441,7 @@ public class Figurine : NetworkBehaviour
                 debuffs[enemyDebuff.Key] += enemyDebuff.Value;
             }
 
+        }
         }
 
         // Appends Move Effects Next

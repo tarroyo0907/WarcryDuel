@@ -190,6 +190,7 @@ MonoBehaviour:
   movementPoints: 0
   isSpawnable: 1
   isAbleToFight: 0
+  canReceiveEffects: 0
   move1: {fileID: 11400000, guid: f011bf4237d51c540a39fa03b9752d23, type: 2}
   move2: {fileID: 11400000, guid: f011bf4237d51c540a39fa03b9752d23, type: 2}
   move3: {fileID: 11400000, guid: f011bf4237d51c540a39fa03b9752d23, type: 2}

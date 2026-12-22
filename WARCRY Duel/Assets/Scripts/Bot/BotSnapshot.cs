@@ -185,6 +185,7 @@ namespace WarcryBot
                 Mp = figurine.movementPoints,
                 Spawnable = figurine.isSpawnable,
                 AbleToFight = figurine.isAbleToFight,
+                CanReceiveEffects = figurine.canReceiveEffects,
                 LifestealAbility = figurine.ability != null && figurine.ability.abilityName == "Lifesteal",
                 Moves = new BotMove[3],
                 CooldownKey = new int[3],

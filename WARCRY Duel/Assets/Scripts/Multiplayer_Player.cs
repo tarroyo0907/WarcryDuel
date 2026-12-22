@@ -815,7 +815,8 @@ public class Multiplayer_Player : NetworkBehaviour
         if (hitObject.tag == "Figurine")
         {
             Figurine clickedFigurine = hitObject.GetComponent<Figurine>();
-            if (clickedFigurine.Team == $"Player {playerID}")
+            // Objects such as the rock can't be healed, buffed or cleansed
+            if (clickedFigurine.Team == $"Player {playerID}" && clickedFigurine.canReceiveEffects)
             {
                 try
                 {
@@ -851,7 +852,8 @@ public class Multiplayer_Player : NetworkBehaviour
         if (hitObject.tag == "Figurine")
         {
             Figurine clickedFigurine = hitObject.GetComponent<Figurine>();
-            if (clickedFigurine.Team == $"Player {playerID}")
+            // Objects such as the rock can't be healed, buffed or cleansed
+            if (clickedFigurine.Team == $"Player {playerID}" && clickedFigurine.canReceiveEffects)
             {
                 try
                 {
@@ -892,7 +894,8 @@ public class Multiplayer_Player : NetworkBehaviour
         if (hitObject.tag == "Figurine")
         {
             Figurine clickedFigurine = hitObject.GetComponent<Figurine>();
-            if (clickedFigurine.Team == $"Player {playerID}") 
+            // Objects such as the rock can't be healed, buffed or cleansed
+            if (clickedFigurine.Team == $"Player {playerID}" && clickedFigurine.canReceiveEffects) 
             {
                 
                 try

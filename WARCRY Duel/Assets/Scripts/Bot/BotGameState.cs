@@ -263,12 +263,16 @@ namespace WarcryBot
 
             figure.Hp -= GameRules.FinalDamage(incoming.Damage, defense);
 
-            for (int i = 0; i < incoming.SelfBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.SelfBuffs.KeyAt(i), incoming.SelfBuffs.ValueAt(i)); }
-            for (int i = 0; i < incoming.SelfDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.SelfDebuffs.KeyAt(i), incoming.SelfDebuffs.ValueAt(i)); }
-            for (int i = 0; i < incoming.SelfBuffsRemove.Count; i++) { figure.Buffs.Remove(incoming.SelfBuffsRemove.KeyAt(i)); }
-            for (int i = 0; i < incoming.SelfDebuffsRemove.Count; i++) { figure.Debuffs.Remove(incoming.SelfDebuffsRemove.KeyAt(i)); }
-            for (int i = 0; i < incoming.EnemyBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.EnemyBuffs.KeyAt(i), incoming.EnemyBuffs.ValueAt(i)); }
-            for (int i = 0; i < incoming.EnemyDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.EnemyDebuffs.KeyAt(i), incoming.EnemyDebuffs.ValueAt(i)); }
+            // A figure that can't receive effects (the rock) keeps its statuses as they are
+            if (figure.CanReceiveEffects)
+            {
+                for (int i = 0; i < incoming.SelfBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.SelfBuffs.KeyAt(i), incoming.SelfBuffs.ValueAt(i)); }
+                for (int i = 0; i < incoming.SelfDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.SelfDebuffs.KeyAt(i), incoming.SelfDebuffs.ValueAt(i)); }
+                for (int i = 0; i < incoming.SelfBuffsRemove.Count; i++) { figure.Buffs.Remove(incoming.SelfBuffsRemove.KeyAt(i)); }
+                for (int i = 0; i < incoming.SelfDebuffsRemove.Count; i++) { figure.Debuffs.Remove(incoming.SelfDebuffsRemove.KeyAt(i)); }
+                for (int i = 0; i < incoming.EnemyBuffs.Count; i++) { figure.Buffs.AddOrIncrease(incoming.EnemyBuffs.KeyAt(i), incoming.EnemyBuffs.ValueAt(i)); }
+                for (int i = 0; i < incoming.EnemyDebuffs.Count; i++) { figure.Debuffs.AddOrIncrease(incoming.EnemyDebuffs.KeyAt(i), incoming.EnemyDebuffs.ValueAt(i)); }
+            }
 
             // Multiplayer_Player.ApplyMoveEffect queues it on the figure's player. A second copy of
             // the same effect throws there, which also ends TakeEffect before the defeat check.
@@ -677,7 +681,7 @@ namespace WarcryBot
 
         private bool FruitfulFury(BotFigure figure, BotFigure target)
         {
-            if (!IsOwnAndNotInInfirmary(figure, target) || !figure.HasBuff(SE.Lifesteal)) { return false; }
+            if (!IsOwnAndNotInInfirmary(figure, target) || !target.CanReceiveEffects || !figure.HasBuff(SE.Lifesteal)) { return false; }
 
             target.Hp += figure.Buffs.Get((int)SE.Lifesteal) * figure.Atk;
             if (target.Hp > target.MaxHp) { target.Hp = target.MaxHp; }
@@ -688,7 +692,7 @@ namespace WarcryBot
 
         private bool CleansingRose(BotFigure figure, BotFigure target, int debuffChoice)
         {
-            if (!IsOwnAndNotInInfirmary(figure, target) || !IsNextTo(figure, target) || target.Debuffs.Count == 0) { return false; }
+            if (!IsOwnAndNotInInfirmary(figure, target) || !target.CanReceiveEffects || !IsNextTo(figure, target) || target.Debuffs.Count == 0) { return false; }
             if (debuffChoice < 0 || debuffChoice >= target.Debuffs.Count) { debuffChoice = 0; }
             target.Debuffs.Remove(target.Debuffs.KeyAt(debuffChoice));
             return true;
@@ -696,7 +700,7 @@ namespace WarcryBot
 
         private bool Rejuvinate(BotFigure figure, BotFigure target)
         {
-            if (!IsOwnAndNotInInfirmary(figure, target) || !IsNextTo(figure, target)) { return false; }
+            if (!IsOwnAndNotInInfirmary(figure, target) || !target.CanReceiveEffects || !IsNextTo(figure, target)) { return false; }
             target.Buffs.Set((int)SE.AttackUp, target.Buffs.Get((int)SE.AttackUp) + 2);
             TakeEffect(target);
             return true;

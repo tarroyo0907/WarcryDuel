@@ -150,6 +150,7 @@ namespace WarcryBot
 
         public int Hp, MaxHp, Atk, Def, Mp;
         public bool Spawnable, AbleToFight, Defeated, LifestealAbility;
+        public bool CanReceiveEffects = true;   // Figurine.canReceiveEffects
         public bool TeamUnit;           // in its player's PlayerTeamUnits, so its cooldowns tick
         public int WaitGainedTurn;      // Figurine.waitGainedTurn
 

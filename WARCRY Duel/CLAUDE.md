@@ -261,6 +261,17 @@ Unity project (Netcode for GameObjects 2.11.2, legacy Input Manager, no Cinemach
   something else in the moveset must explicitly remove it, or it accumulates
   forever once applied.
 
+## `Figurine.canReceiveEffects`: units that are objects, not creatures
+
+- Off for the Fortification rock (set on `Rock_Spawnable.prefab`), on for every other
+  figurine by default. Such a unit still takes damage, but `TakeEffect` skips every
+  status change (gained or removed), and Fruitful Fury, Cleansing Rose and Rejuvinate
+  refuse it as a target. The rock's own Decay is written straight into `debuffs` when
+  it's placed, so it still ticks down and knocks the rock out. Before this, Cleansing
+  Rose on your own rock removed its Decay and the rock stayed forever.
+- A new external move or status source that targets a figure directly (not through
+  `TakeEffect`) needs the same check, and so does its copy in `BotGameState`.
+
 ## Bench / infirmary logic runs redundantly on all three peers, not server-authoritatively
 
 - Unlike the move/combat path (server validates → mutates → `ClientRpc`
