@@ -511,6 +511,7 @@ namespace WarcryBot
                 if (!figure.Incoming.EnemyDebuffs.Add((int)SE.Burn, 2)) { return; }
                 TakeEffect(figure);
             }
+            SendUnitsToInfirmary();     // SplashDamageEvent
         }
         #endregion
 

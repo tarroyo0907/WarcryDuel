@@ -29,6 +29,9 @@ public class Multiplayer_GameManager : NetworkBehaviour
     public static event CombatTurnHandler OnChangeCombatTurn;
     public static event GameManagerHandler InitiateMoves;
     public static event GameManagerHandler EndCombatEvent;
+    // Growing Flames' splash has landed. It comes after EndCombatEvent has already sent the fight's
+    // knockouts to the infirmary, so its own need sending too, or they stay in play at 0 HP.
+    public static event GameManagerHandler SplashDamageEvent;
     public static event GameManagerHandler OnCancelledMoveEffect;
     public static event GameManagerHandler LoadPlayerTeams;
 
@@ -819,6 +822,9 @@ public class Multiplayer_GameManager : NetworkBehaviour
             string figurineNames = string.Join(",", adjacentFigurines.ConvertAll(f => f.name).ToArray());
             Debug.Log($"Sending Growing Flames Effect to clients for figurines: {figurineNames}");
             GrowingFlamesEffectClientRpc(figurineNames, flamesUser.name);
+
+            // After the client RPC, which looks the figures up by name: a rock is despawned here
+            SplashDamageEvent?.Invoke();
         }
 
         moveEffectPlayer.NotifyMoveEffectCompleted();
@@ -842,6 +848,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
             figurine.incomingEffect.EnemyDebuffsToApply.Add(FigurineEffect.StatusEffects.Burn, 2);
             figurine.TakeEffect();
         }
+        SplashDamageEvent?.Invoke();
     }
 
     [ClientRpc]
