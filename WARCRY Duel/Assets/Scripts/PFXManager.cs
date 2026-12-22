@@ -32,6 +32,9 @@ public class PFXManager : NetworkBehaviour
         Multiplayer_GameManager.OnInitiateMoveEffect += HandleMoveEffectParticles;
 
         MoveManager.OnUseExternalMove += HandleExternalMoveParticles;
+        // Any External Move, once used or cancelled, takes its targeting particles with it
+        Multiplayer_Player.OnCompletedExternalMove += ClearFigureSelectParticles;
+        Multiplayer_Player.OnCancelledExternalMove += ClearFigureSelectParticles;
         MoveManager.OnMoveUse += HandleMoveVFX;
 
         Multiplayer_Player.OnHealEffectTriggered += HandleHealVFX;
