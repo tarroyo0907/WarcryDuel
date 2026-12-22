@@ -197,7 +197,7 @@ public class MoveManager : NetworkBehaviour
         Figurine playerFigurine = (Figurine)parameters[0];
         Figurine enemyFigurine = (Figurine)parameters[1];
 
-        playerFigurine.incomingEffect.BlockIncomingDamage = true;
+        playerFigurine.blockAllHits = true;     // every hit this fight; Block only stops the first
         playerFigurine.incomingEffect.RemoveAllDebuffs = true;
         yield return new WaitForSeconds(MoveDelay);
         enemyFigurine.TakeEffect();

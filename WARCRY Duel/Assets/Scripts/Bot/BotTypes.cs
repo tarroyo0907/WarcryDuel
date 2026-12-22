@@ -164,6 +164,7 @@ namespace WarcryBot
         public StatusDict Buffs = new StatusDict();
         public StatusDict Debuffs = new StatusDict();
         public BotIncoming Incoming = new BotIncoming();
+        public bool BlockAllHits;       // Impervious Bastion; only set while a fight resolves, so copies don't need it
 
         public int GetCooldown(int slot) { return Cooldowns[CooldownKey[slot]]; }
         public void SetCooldown(int slot, int value) { Cooldowns[CooldownKey[slot]] = value; }

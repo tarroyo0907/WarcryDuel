@@ -50,6 +50,7 @@ public class Figurine : NetworkBehaviour
     public FigurineAbility ability;
 
     public FigurineEffect incomingEffect = new FigurineEffect();
+    [NonSerialized] public bool blockAllHits;   // Impervious Bastion: blocks every hit until the fight ends
     public Dictionary<FigurineEffect.StatusEffects, int> buffs = new Dictionary<FigurineEffect.StatusEffects, int>();
     public Dictionary<FigurineEffect.StatusEffects, int> debuffs = new Dictionary<FigurineEffect.StatusEffects, int>();
     #endregion
@@ -108,6 +109,7 @@ public class Figurine : NetworkBehaviour
         // Subscribing to Events
         Multiplayer_Player.OnBattleStart += DisableFigurineHealthBar;
         Multiplayer_GameManager.EndCombatEvent += EnableFigurineHealthBar;
+        Multiplayer_GameManager.EndCombatEvent += StopBlockingAllHits;
 
         int figureOwnerID = int.Parse(team.Replace("Player ", ""));
         // Offline, the host also ticks the bot's figures: there's no second client to
@@ -158,6 +160,7 @@ public class Figurine : NetworkBehaviour
     {
         Multiplayer_Player.OnBattleStart -= DisableFigurineHealthBar;
         Multiplayer_GameManager.EndCombatEvent -= EnableFigurineHealthBar;
+        Multiplayer_GameManager.EndCombatEvent -= StopBlockingAllHits;
         Multiplayer_GameManager.OnChangeTurn -= InflictStatusEffect;
         Multiplayer_GameManager.OnChangeTurn -= ClearPossibleTargets;
         PlayerUI.OnEndTurn -= ClearPossibleTargets;
@@ -324,6 +327,8 @@ public class Figurine : NetworkBehaviour
     }
     #endregion
 
+    private void StopBlockingAllHits() { blockAllHits = false; }
+
     public void TakeEffect()
     {
 
@@ -336,6 +341,8 @@ public class Figurine : NetworkBehaviour
                 incomingEffect.BlockIncomingDamage = true;
             }
         }
+
+        if (blockAllHits) { incomingEffect.BlockIncomingDamage = true; }
 
         int figurineDefense = GameRules.Defense(defenseStat,
             buffs.ContainsKey(FigurineEffect.StatusEffects.DefenseUp),

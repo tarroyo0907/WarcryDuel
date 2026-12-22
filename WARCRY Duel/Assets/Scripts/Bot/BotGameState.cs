@@ -252,6 +252,8 @@ namespace WarcryBot
 
             if (figure.HasBuff(SE.Stealth) && figure.Buffs.Get((int)SE.Stealth) >= 1) { incoming.Block = true; }
 
+            if (figure.BlockAllHits) { incoming.Block = true; }
+
             int defense = GameRules.Defense(figure.Def, figure.HasBuff(SE.DefenseUp), figure.HasDebuff(SE.DefenseDown));
 
             if (incoming.Block)
@@ -356,6 +358,8 @@ namespace WarcryBot
                 }
             }
 
+            attacker.BlockAllHits = defender.BlockAllHits = false;
+
             // MoveManager.UseMoveCoroutine resets each move's cooldown once it's done
             attacker.SetCooldown(attackerSlot, attacker.Moves[attackerSlot].Cooldown);
             defender.SetCooldown(defenderSlot, defender.Moves[defenderSlot].Cooldown);
@@ -385,7 +389,7 @@ namespace WarcryBot
                     self.Block = true;
                     break;
                 case MoveId.ImperviousBastion:
-                    self.Block = true;
+                    run.User.BlockAllHits = true;
                     self.RemoveAllDebuffs = true;
                     break;
                 case MoveId.EmpoweredStrike:
