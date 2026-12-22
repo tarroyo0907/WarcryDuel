@@ -63,6 +63,9 @@ public class PlayerUI : NetworkBehaviour
     [SerializeField] private GameObject debuffConditionPanel;
     [SerializeField] private Image debuffConditionIcon;
     [SerializeField] private TextMeshProUGUI debuffConditionCounterText;
+    // The running icon-cycling loops, kept so they can be stopped when another unit is shown
+    private Coroutine buffCycle;
+    private Coroutine debuffCycle;
     #endregion
 
     #region Figurine Moveset References
@@ -335,8 +338,7 @@ public class PlayerUI : NetworkBehaviour
 
         // Enables Figurine Overview Panel
         figurineOverviewPanel.SetActive(true);
-        StopCoroutine("CycleBuffCondition");
-        StopCoroutine("CycleDebuffCondition");
+        StopStatusCycles();
         externalMoveBackground.SetActive(false);
 
         // Update Figurine Render
@@ -399,7 +401,7 @@ public class PlayerUI : NetworkBehaviour
         if (selectedFigurine.buffs.Count > 0)
         {
             buffConditionPanel.SetActive(true);
-            StartCoroutine(CycleBuffCondition(selectedFigurine));
+            buffCycle = StartCoroutine(CycleBuffCondition(selectedFigurine));
         }
         else
         {
@@ -409,7 +411,7 @@ public class PlayerUI : NetworkBehaviour
         if (selectedFigurine.debuffs.Count > 0)
         {
             debuffConditionPanel.SetActive(true);
-            StartCoroutine(CycleDebuffCondition(selectedFigurine));
+            debuffCycle = StartCoroutine(CycleDebuffCondition(selectedFigurine));
         }
         else
         {
@@ -438,8 +440,7 @@ public class PlayerUI : NetworkBehaviour
         Debug.Log("Clearing Figurine Overview!");
         figurineOverviewPanel.SetActive(false);
         externalMoveBackground.SetActive(false);
-        StopCoroutine("CycleBuffCondition");
-        StopCoroutine("CycleDebuffCondition");
+        StopStatusCycles();
     }
 
     private void ClearFigurineOverview(Multiplayer_Player player)
@@ -602,6 +603,13 @@ public class PlayerUI : NetworkBehaviour
     #endregion
 
     #region Status Effect UI
+    // Stops the loops started for the previously shown unit
+    private void StopStatusCycles()
+    {
+        if (buffCycle != null) { StopCoroutine(buffCycle); buffCycle = null; }
+        if (debuffCycle != null) { StopCoroutine(debuffCycle); debuffCycle = null; }
+    }
+
     IEnumerator CycleBuffCondition(Figurine selectedFigurine)
     {
         int buffIndex = 0;
