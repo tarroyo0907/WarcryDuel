@@ -26,9 +26,9 @@
   <Project Path="Unity.Services.Core.Environments.Editor.csproj" />
   <Project Path="Unity.Multiplayer.Tools.NetworkProfiler.Editor.csproj" />
   <Project Path="Unity.Netcode.Runtime.csproj" />
-  <Project Path="Unity.VisualStudio.Editor.csproj" />
-  <Project Path="Unity.Services.Authentication.csproj" />
   <Project Path="Unity.Networking.Transport.csproj" />
+  <Project Path="Unity.Services.Authentication.csproj" />
+  <Project Path="Unity.VisualStudio.Editor.csproj" />
   <Project Path="PPv2URPConverters.csproj" />
   <Project Path="MCPForUnity.Editor.csproj" />
   <Project Path="Unity.Services.QoS.csproj" />

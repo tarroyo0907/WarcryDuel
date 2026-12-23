@@ -688,7 +688,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0.7542633}
   m_AnchorMax: {x: 0.7968888, y: 0.8148421}
-  m_AnchoredPosition: {x: -1.3275757, y: 0.9470825}
+  m_AnchoredPosition: {x: -1.3275757, y: 0.9470215}
   m_SizeDelta: {x: -3.0400085, y: -5.200012}
   m_Pivot: {x: 0.053391676, y: 0.72178894}
 --- !u!222 &1733549735427515656
@@ -2697,7 +2697,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  GlobalObjectIdHash: 357658655
+  GlobalObjectIdHash: 3293921688
   InScenePlacedSourceGlobalObjectIdHash: 0
   DeferredDespawnTick: 0
   Ownership: 1
