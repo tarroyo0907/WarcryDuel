@@ -209,6 +209,9 @@ public class PFXManager : NetworkBehaviour
         Multiplayer_Player player = NetworkManager.Singleton.ConnectedClients[playerID].PlayerObject.GetComponent<Multiplayer_Player>();
         Figurine selectedFigurine = player.SelectedFigurine;
 
+        // A figure with no free tile next to it has nowhere to go, so there is nothing to highlight
+        if (selectedFigurine == null || selectedFigurine.PossiblePositions == null) { return; }
+
         List<string> possiblePositionNamesList = new List<string>();
         foreach (List<Tile> positions in selectedFigurine.PossiblePositions)
         {
