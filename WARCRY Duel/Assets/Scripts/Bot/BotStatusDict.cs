@@ -56,6 +56,13 @@ namespace WarcryBot
             for (int i = 0; i < freeCount; i++) { freeStack[i] = source.freeStack[i]; }
         }
 
+        // Adds the entries, in order, to a position's key
+        public long Key(long key)
+        {
+            for (int i = 0; i < slotCount; i++) { if (used[i]) { key = BotGameState.Mix(key, (long)keys[i] << 32 | (uint)values[i]); } }
+            return key;
+        }
+
         private int Find(int key)
         {
             for (int i = 0; i < slotCount; i++)

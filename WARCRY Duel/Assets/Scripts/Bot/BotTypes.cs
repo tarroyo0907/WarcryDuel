@@ -154,7 +154,13 @@ namespace WarcryBot
     public sealed class BotFigure
     {
         public int Index;               // position in BotGameState.Figures
-        public string ObjectName;       // the GameObject's name, which is unique
+        private string objectName;
+        public string ObjectName        // the GameObject's name, which is unique
+        {
+            get { return objectName; }
+            set { objectName = value; nameKey = value == null ? 0 : value.GetHashCode(); }
+        }
+        private int nameKey;
         public string Kind;             // figurineName
         public int Owner;               // 1 or 2
         public int Tile;                // index into BotBoard, -1 once removed
@@ -192,7 +198,8 @@ namespace WarcryBot
         public void CopyFrom(BotFigure source)
         {
             Index = source.Index;
-            ObjectName = source.ObjectName;
+            objectName = source.objectName;
+            nameKey = source.nameKey;
             Kind = source.Kind;
             Owner = source.Owner;
             Tile = source.Tile;
@@ -217,6 +224,18 @@ namespace WarcryBot
             Debuffs.CopyFrom(source.Debuffs);
             Incoming.CopyFrom(source.Incoming);
             BlockAllHits = source.BlockAllHits;
+        }
+
+        // Everything that can change about the figure, as one number (see BotGameState.Key).
+        // Rocks go by owner and tile: the model and the game may name them differently.
+        public long Key()
+        {
+            long key = BotGameState.Mix(Spawnable ? 77 + Owner : nameKey, Tile + 1 | (long)Hp << 8 | (long)Atk << 20 | (long)Def << 32 | (Defeated ? 1L << 44 : 0) | (AbleToFight ? 1L << 45 : 0));
+            key = BotGameState.Mix(key, FreshEffects);
+            for (int i = 0; i < Cooldowns.Length; i++) { key = BotGameState.Mix(key, Cooldowns[i]); }
+            key = BotGameState.Mix(Buffs.Key(key), -1);
+            key = Debuffs.Key(key);
+            return Incoming.IsEmpty ? key : BotGameState.Mix(key, Incoming.ToString().GetHashCode());
         }
 
         public override string ToString() { return ObjectName; }

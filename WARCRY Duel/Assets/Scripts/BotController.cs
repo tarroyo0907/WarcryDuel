@@ -52,19 +52,67 @@ public class BotController : MonoBehaviour
         Multiplayer_GameManager.OnChangeTurn -= TurnChanged;
         Multiplayer_Player.OnBattleStart -= BattleStarted;
         Multiplayer_GameManager.OnInitiateMoveEffect -= MoveEffectStarted;
+        if (ahead != null) { ahead.Stop = true; }       // its thread would keep going after the match
     }
 
     private void EnsurePlanner(BotBoard board)
     {
         if (planner != null) { return; }
         evaluator = new BotEvaluator(board);
-        planner = new BotPlanner(player.playerID, evaluator, Environment.TickCount);
+        BotMemory memory = new BotMemory();
+        planner = new BotPlanner(player.playerID, evaluator, Environment.TickCount, memory);
+        ahead = new BotPlanner(player.playerID, evaluator, 0, memory) { Workers = Mathf.Max(1, Environment.ProcessorCount / 2) };
     }
 
     #region Turns
     private void TurnChanged(MultiplayerBattleState previousState, MultiplayerBattleState newState)
     {
         if (IsBotTurn(newState)) { StartCoroutine(TakeTurn()); }
+        else if (newState == MultiplayerBattleState.PLAYERONETURN || newState == MultiplayerBattleState.PLAYERTWOTURN)
+        {
+            StopThinkingAhead();
+            watching = StartCoroutine(ThinkAhead());
+        }
+    }
+
+    // During the player's turn a second planner works out answers to the turns they're likeliest
+    // to play. It shares the first one's memory, and leaves half of the processor alone.
+    private const float LookInterval = 0.5f;
+    private BotPlanner ahead;
+    private Task thinkingAhead;
+    private Coroutine watching;
+
+    private IEnumerator ThinkAhead()
+    {
+        yield return WaitForBoardToSettle();
+        string position = null;
+        while (!IsBotTurn(Multiplayer_GameManager.Instance.GameBattleState) && !IsGameOver())
+        {
+            // Starts over from the new position whenever the player does something
+            if (!SectionManager.IsInfirmaryAnimating && !AnyMoving())
+            {
+                BotGameState state = BotSnapshot.Capture();
+                string now = $"{BotPlanner.PositionKey(state)}{state.MovementTurns}{state.ExternalUsed}";
+                if (now != position)
+                {
+                    position = now;
+                    EnsurePlanner(state.Board);
+                    ahead.Stop = true;
+                    yield return new WaitUntil(() => thinkingAhead == null || thinkingAhead.IsCompleted);
+                    ahead.Stop = false;
+                    thinkingAhead = Task.Run(() => ahead.ThinkAhead(state));
+                }
+            }
+            yield return new WaitForSeconds(LookInterval);
+        }
+        if (ahead != null) { ahead.Stop = true; }
+    }
+
+    private void StopThinkingAhead()
+    {
+        if (watching != null) { StopCoroutine(watching); }
+        watching = null;
+        if (ahead != null) { ahead.Stop = true; }
     }
 
     private IEnumerator TakeTurn()
@@ -72,7 +120,12 @@ public class BotController : MonoBehaviour
         // Thinks during the pause before the first action, once figures coming back from the
         // last fight have reached their tiles
         float turnStart = Time.time;
+        StopThinkingAhead();
         yield return WaitForBoardToSettle();
+        yield return new WaitUntil(() => thinkingAhead == null || thinkingAhead.IsCompleted);
+        if (thinkingAhead != null && thinkingAhead.IsFaulted) { Debug.LogError($"[Bot] Thinking ahead failed: {thinkingAhead.Exception}"); }
+        bool thoughtAhead = thinkingAhead != null;
+        thinkingAhead = null;
 
         // Set when the game refuses a step the model allowed, so the bot doesn't retry it
         bool externalBlocked = false;
@@ -89,6 +142,13 @@ public class BotController : MonoBehaviour
             if (externalBlocked) { state.ExternalUsed = true; }
             if (moveBlocked) { state.MovementTurns = 0; }
             EnsurePlanner(state.Board);
+            if (step == 0 && thoughtAhead)
+            {
+                (int place, int steps) = ahead.Guess(state);
+                string note = $"bot expected {ahead.Guesses} positions; " + (place > 0 ? $"this was number {place}, already looked at {steps} steps ahead" : "this wasn't one of them");
+                Debug.Log($"[Bot] {note}");
+                MatchLog.Note(note);
+            }
             BotTurnPlan plan;
             if (currentPlan != null && nextAction < currentPlan.Actions.Count && expectedPosition != null &&
                 BotPlanner.PositionKey(state) == expectedPosition)
@@ -239,14 +299,18 @@ public class BotController : MonoBehaviour
         float startTime = Time.time;
         while (Time.time - startTime < MoveTimeout)
         {
-            bool anyMoving = SectionManager.IsInfirmaryAnimating;
-            foreach (Figurine figurine in FindObjectsByType<Figurine>(FindObjectsSortMode.None))
-            {
-                if (figurine.IsMoving) { anyMoving = true; break; }
-            }
-            if (!anyMoving) { yield break; }
+            if (!SectionManager.IsInfirmaryAnimating && !AnyMoving()) { yield break; }
             yield return new WaitForSeconds(0.25f);
         }
+    }
+
+    private static bool AnyMoving()
+    {
+        foreach (Figurine figurine in FindObjectsByType<Figurine>(FindObjectsSortMode.None))
+        {
+            if (figurine.IsMoving) { return true; }
+        }
+        return false;
     }
 
     private static Figurine FindFigurine(BotFigure figure)
@@ -277,6 +341,13 @@ public class BotController : MonoBehaviour
 
         BotFigure attacker = attackingPlayer.playerBattleFigure != null ? state.FindFigure(attackingPlayer.playerBattleFigure.name) : null;
         BotFigure defender = attackingPlayer.enemyBattleFigure != null ? state.FindFigure(attackingPlayer.enemyBattleFigure.name) : null;
+
+        // When the player attacks, the bot's turn comes next: get ready for each way the fight can go
+        if (attacker != null && defender != null && attacker.Owner != player.playerID)
+        {
+            StopThinkingAhead();
+            watching = StartCoroutine(ThinkAheadOfFight(state.Clone(), attacker.Index, defender.Index));
+        }
 
         Task<(List<int> slots, double[] odds)> thinking = null;
         if (attacker != null && defender != null)
@@ -314,6 +385,13 @@ public class BotController : MonoBehaviour
         }
 
         FindFirstObjectByType<BattleUI>().SelectMoveForBot(player, MoveButtons[slot]);
+    }
+
+    private IEnumerator ThinkAheadOfFight(BotGameState state, int attacker, int defender)
+    {
+        yield return new WaitUntil(() => thinkingAhead == null || thinkingAhead.IsCompleted);
+        ahead.Stop = false;
+        thinkingAhead = Task.Run(() => ahead.ThinkAheadOfFight(state, attacker, defender));
     }
 
     private static string DescribeMix(Figurine figure, (List<int> slots, double[] odds) mix)

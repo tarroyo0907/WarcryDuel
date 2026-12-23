@@ -34,11 +34,12 @@ namespace WarcryBot
         public int Searched;            // how many of them were looked at as far ahead as StepsAhead
         public int StepsAhead;
         public long Milliseconds;
+        public int Remembered;          // positions it already had the answer to
         public string FinalPosition;    // PositionKey after the turn, when it ends without a fight
 
         public override string ToString()
         {
-            return string.Join(", ", Actions.ConvertAll(a => a.ToString())) + $" (score {Score:0.0}, {TurnsTried} turns tried, {Searched} looked at {StepsAhead} steps ahead, {Milliseconds} ms)";
+            return string.Join(", ", Actions.ConvertAll(a => a.ToString())) + $" (score {Score:0.0}, {TurnsTried} turns tried, {Searched} looked at {StepsAhead} steps ahead, {Remembered} remembered, {Milliseconds} ms)";
         }
     }
 
@@ -51,12 +52,15 @@ namespace WarcryBot
         private readonly BotEvaluator evaluator;
         private readonly Random random;
 
-        public BotPlanner(int player, BotEvaluator evaluator, int seed)
+        public BotPlanner(int player, BotEvaluator evaluator, int seed, BotMemory memory = null)
         {
             me = player;
             this.evaluator = evaluator;
+            this.memory = memory;
             random = new Random(seed);
         }
+
+        private readonly BotMemory memory;  // null: works everything out again every time
 
         #region Whole turns
         // The bot looks one step further at a time (its turn, the reply, its answer, the reply to
@@ -151,6 +155,7 @@ namespace WarcryBot
             {
                 foreach (BotGameState state in States) { state.Release(); }
                 States.Clear();
+                for (int i = 0; i < Count; i++) { Items[i].End = Items[i].BeforeFight = null; }     // or they'd stay in memory
                 if (used == null) { used = new Stack<Turns>(); }
                 used.Push(this);
             }
@@ -345,16 +350,22 @@ namespace WarcryBot
         }
 
         private System.Diagnostics.Stopwatch searchClock;
-        private bool Late() { return searchClock != null && searchClock.ElapsedMilliseconds > TimeBudgetMs; }
+        private bool Late() { return stop || (searchClock != null && searchClock.ElapsedMilliseconds > TimeBudgetMs); }
+
+        // Gives up whatever it's working on
+        private volatile bool stop;
+        public bool Stop { get { return stop; } set { stop = value; } }
 
         // One core stays free for the game itself
-        private static int Workers { get { return Math.Max(1, Environment.ProcessorCount - 1); } }
+        public int Workers = Math.Max(1, Environment.ProcessorCount - 1);
+        private int remembered;
 
         // The bot's turn for this position, looking as far ahead as time allows
         public BotTurnPlan BestTurn(BotGameState start)
         {
             System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
             searchClock = clock;
+            remembered = 0;
             Turns turns = Turns.New(true);
             Explore(start, me, false, turns);
             List<Candidate> ranked = new List<Candidate>(turns.Count);
@@ -410,7 +421,7 @@ namespace WarcryBot
 
                 // While every turn so far loses, look at more of them until one doesn't. As far
                 // ahead as it goes, any time left goes to more turns too.
-                while (done == width && width < ranked.Count && (steps == Depth || Losing(BestOf(ranked, done).Value)) && !Late())
+                while (done == width && width < ranked.Count && ((steps == Depth && !thinkingAhead) || Losing(BestOf(ranked, done).Value)) && !Late())
                 {
                     int more = Math.Min(Workers, ranked.Count - width);
                     done += LookAhead(ranked, width, more, steps, clock);
@@ -494,6 +505,21 @@ namespace WarcryBot
         private double BestFrom(BotGameState state, int side, int steps, double floor, double ceiling)
         {
             if (Late()) { return double.NaN; }
+            long key = 0;
+            if (memory != null)
+            {
+                key = BotGameState.Mix(state.Key(), steps);
+                if (memory.Find(key, floor, ceiling, out double known)) { remembered++; return known; }     // a rough count: threads can miss one
+            }
+            double value = WorkOut(state, side, steps, floor, ceiling, out bool all);
+            if (memory != null && !double.IsNaN(value)) { memory.Store(key, value, all ? BotMemory.Exact : value >= ceiling ? BotMemory.AtLeast : value <= floor ? BotMemory.AtMost : BotMemory.Exact); }
+            return value;
+        }
+
+        // all: the answer holds whatever floor and ceiling were
+        private double WorkOut(BotGameState state, int side, int steps, double floor, double ceiling, out bool all)
+        {
+            all = true;
             if (RaceSearch && steps > 1 && RaceChance(state, side, RaceMoves) > 0.99) { return Later(evaluator.W.WinNextMove); }
             Turns turns = Turns.New(steps > 1);
             Explore(state, side, true, turns);
@@ -509,6 +535,7 @@ namespace WarcryBot
                 return Later(best);
             }
 
+            all = false;
             turns.Sort();
             int count = PickTurns(turns, side, steps);
             double most = double.MinValue;
@@ -630,7 +657,7 @@ namespace WarcryBot
             }
         }
 
-        private static BotTurnPlan Plan(BotGameState start, Turns turns, Candidate best, int searched, int steps, System.Diagnostics.Stopwatch clock)
+        private BotTurnPlan Plan(BotGameState start, Turns turns, Candidate best, int searched, int steps, System.Diagnostics.Stopwatch clock)
         {
             BotTurnPlan plan = new BotTurnPlan
             {
@@ -638,6 +665,7 @@ namespace WarcryBot
                 TurnsTried = turns.Count,
                 Searched = searched,
                 StepsAhead = steps,
+                Remembered = remembered,
                 FinalPosition = best.FinalPosition,
             };
             for (int i = 0; i < best.Steps.Count; i++)
@@ -714,6 +742,114 @@ namespace WarcryBot
                    .Append(':').Append(figure.Buffs.Count).Append(':').Append(figure.Debuffs.Count).Append(';');
             }
             return key.ToString();
+        }
+        #endregion
+
+        #region Thinking on the opponent's turn
+        private bool thinkingAhead;
+        private readonly Dictionary<long, (int place, int steps)> guesses = new Dictionary<long, (int place, int steps)>();
+        public int Guesses { get { return guesses.Count; } }
+
+        // Where this position came among the ones it expected (1: the likeliest, 0: not at all) and
+        // how many steps ahead it had looked from there. Only once it has stopped thinking ahead.
+        public (int place, int steps) Guess(BotGameState state) { return guesses.TryGetValue(state.Key(), out (int place, int steps) guess) ? guess : (0, 0); }
+
+        // Works out its answers to the turns the opponent is likeliest to play from here, the
+        // dangerous ones first, until Stop. The answers end up in the memory, so when its own turn
+        // comes the search flies through what it has already seen and spends its time further on.
+        public void ThinkAhead(BotGameState start)
+        {
+            guesses.Clear();
+            if (start.IsOver || start.Turn == me) { return; }
+            int them = start.Turn;
+            List<(BotGameState state, double rank)> likely = new List<(BotGameState, double)>();
+
+            Turns turns = Turns.New(true);
+            Explore(start, them, true, turns);
+            turns.Sort();
+            HashSet<int> seen = new HashSet<int>();
+            for (int i = 0; i < turns.Count && !stop; i++)
+            {
+                // One of each idea, with and without an External Move
+                Candidate turn = turns.Items[i];
+                bool external = false;
+                for (int s = 0; s < turn.Steps.Count; s++) { external |= KindOf(turn.Steps[s]) == BotAction.Kind.External; }
+                if (!seen.Add(TurnKind(turn) * 2 + (external ? 1 : 0))) { continue; }
+                if (turn.IsFight) { AddFight(likely, turn.BeforeFight, turn.Attacker, turn.Defender, turn.Static); continue; }
+                if (turn.End.IsOver) { continue; }
+                double danger = CanReachGoal(turn.End, them) ? DefendedChance(turn.End, them, RaceMoves) : 0;
+                AddGuess(likely, turn.End, turn.Static + 500 * danger);
+            }
+            turns.Free();
+            likely.Sort((x, y) => y.rank.CompareTo(x.rank));
+            Prepare(likely);
+        }
+
+        // The same once the fight is on: only its outcomes are left
+        public void ThinkAheadOfFight(BotGameState start, int attacker, int defender)
+        {
+            guesses.Clear();
+            List<(BotGameState state, double rank)> likely = new List<(BotGameState, double)>();
+            AddFight(likely, start, attacker, defender, 0);
+            likely.Sort((x, y) => y.rank.CompareTo(x.rank));
+            Prepare(likely);
+        }
+
+        private void AddGuess(List<(BotGameState state, double rank)> likely, BotGameState position, double rank)
+        {
+            BotGameState copy = position.Clone();
+            copy.KnockedOut[1] = copy.KnockedOut[2] = 0;       // counted from the start of the bot's own turn
+            if (!copy.IsOver && copy.Turn == me && guesses.TryAdd(copy.Key(), (0, 0))) { likely.Add((copy, rank)); }
+        }
+
+        private void AddFight(List<(BotGameState state, double rank)> likely, BotGameState before, int attacker, int defender, double rank)
+        {
+            Span<int> attackerSlots = stackalloc int[3], defenderSlots = stackalloc int[3];
+            int attackerCount = before.UsableFightMoves(before.Figures[attacker], attackerSlots);
+            int defenderCount = before.UsableFightMoves(before.Figures[defender], defenderSlots);
+            for (int a = 0; a < attackerCount; a++)
+            {
+                for (int d = 0; d < defenderCount; d++)
+                {
+                    BotGameState after = before.Clone();
+                    // A little lower for each outcome: any one of them is less likely than a turn without a fight
+                    if (after.Fight(after.Figures[attacker], after.Figures[defender], attackerSlots[a], defenderSlots[d], evaluator.Push)) { AddGuess(likely, after, rank - 20 * (a + d)); }
+                    after.Release();
+                }
+            }
+        }
+
+        // The likeliest few as deep as possible beats all of them a little: rounds of how many
+        // to look at, and how far, taking what earlier rounds worked out from the memory
+        private static readonly (int count, int steps)[] AheadRounds =
+            { (3, 4), (10, 4), (3, 5), (30, 4), (10, 5), (3, 6), (1000, 4), (30, 5), (10, 6), (1000, 5), (1000, 6) };
+
+        private void Prepare(List<(BotGameState state, double rank)> likely)
+        {
+            for (int i = 0; i < likely.Count; i++) { guesses[likely[i].state.Key()] = (i + 1, 0); }
+            int fullDepth = Depth, fullTime = TimeBudgetMs;
+            thinkingAhead = true;
+            TimeBudgetMs = int.MaxValue;
+            try
+            {
+                foreach ((int count, int steps) in AheadRounds)
+                {
+                    Depth = Math.Min(steps, fullDepth);
+                    for (int i = 0; i < Math.Min(count, likely.Count) && !stop; i++)
+                    {
+                        long key = likely[i].state.Key();
+                        if (guesses[key].steps >= Depth) { continue; }
+                        BestTurn(likely[i].state);
+                        if (!stop) { guesses[key] = (i + 1, Depth); }
+                    }
+                }
+            }
+            finally
+            {
+                Depth = fullDepth;
+                TimeBudgetMs = fullTime;
+                thinkingAhead = false;
+            }
         }
         #endregion
 

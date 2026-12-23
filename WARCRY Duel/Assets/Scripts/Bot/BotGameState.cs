@@ -41,6 +41,7 @@ namespace WarcryBot
         // million kept the memory clean-up so busy that 20 cores were slower than one. Release
         // gives a copy back; one that never is just gets cleaned up as usual.
         [ThreadStatic] private static Stack<BotGameState> used;
+        private const int PoolLimit = 256;        // per thread: more is barely faster and takes hundreds of MB
         private bool released;
 
         public BotGameState Clone()
@@ -57,7 +58,7 @@ namespace WarcryBot
             if (released) { throw new InvalidOperationException("This copy of the game was already given back"); }
             released = true;
             if (used == null) { used = new Stack<BotGameState>(); }
-            if (used.Count < 4096) { used.Push(this); }
+            if (used.Count < PoolLimit) { used.Push(this); }
         }
 
         private readonly List<BotFigure> spareFigures = new List<BotFigure>();
@@ -105,6 +106,27 @@ namespace WarcryBot
             {
                 if (i < Figures.Count) { Figures[i].CopyFrom(source.Figures[i]); }
                 else { AddFigure(source.Figures[i]); }
+            }
+        }
+
+        // The whole position as one number, the same however it was reached. Leaves out the turn
+        // number, which no rule looks at, and the order the figures are listed in.
+        public long Key()
+        {
+            long key = Mix(Turn | MovementTurns << 2 | (CanAttack ? 256 : 0) | (ExternalUsed ? 512 : 0) | Winner << 10, KnockedOut[1] | (long)KnockedOut[2] << 32);
+            key = PlayerMoveEffects[2].Key(Mix(PlayerMoveEffects[1].Key(key), PendingDefeated.Count));
+            long figures = 0;
+            for (int i = 0; i < Figures.Count; i++) { if (!Figures[i].Removed) { figures += Figures[i].Key(); } }
+            return Mix(key, figures);
+        }
+
+        public static long Mix(long key, long value)
+        {
+            unchecked
+            {
+                ulong mixed = ((ulong)key ^ (ulong)value) * 0x9E3779B97F4A7C15UL;
+                mixed = (mixed ^ mixed >> 32) * 0xD6E8FEB86659FD93UL;
+                return (long)(mixed ^ mixed >> 32);
             }
         }
 
