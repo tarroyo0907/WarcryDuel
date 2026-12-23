@@ -122,8 +122,11 @@ public class Multiplayer_Player : NetworkBehaviour
     {
         if (!IsLocalHuman) { return; }
 
-        // Checks if player touches the screen or clicks the mouse
-        if ((Input.GetMouseButtonDown(0) || Input.touchCount > 0) && canInteract && !SectionManager.IsInfirmaryAnimating)
+        // Checks if player touches the screen or clicks the mouse. Only the start of a touch counts:
+        // a UI button fires as the finger lifts, and a touch still counting on that frame would also
+        // tap the board behind the button, cancelling the External Move it just started
+        bool touchStarted = Input.touchCount > 0 && Input.GetTouch(0).phase == TouchPhase.Began;
+        if ((Input.GetMouseButtonDown(0) || touchStarted) && canInteract && !SectionManager.IsInfirmaryAnimating)
         {
             PlayerInteract();
         }
