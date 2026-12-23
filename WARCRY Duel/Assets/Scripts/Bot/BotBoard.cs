@@ -14,6 +14,41 @@ namespace WarcryBot
 
         public int TileCount { get { return Names.Length; } }
 
+        // Sets of tiles as one bit each, which is what makes the search fast: a step in every
+        // direction from any set of tiles is a handful of table lookups
+        public readonly ulong InfirmaryMask, BenchMask;     // NameHasInfirmary, ParentHasBench
+        private readonly ulong[] stepsOut, stepsIn;         // [byte of the set, value of that byte]
+        private const int Bytes = 8;
+
+        public static ulong Bit(int tile) { return 1UL << tile; }
+
+        // Every tile one step from any of these, and every tile these can be stepped onto from
+        public ulong StepsFrom(ulong tiles) { return Spread(stepsOut, tiles); }
+        public ulong StepsInto(ulong tiles) { return Spread(stepsIn, tiles); }
+
+        private static ulong Spread(ulong[] table, ulong tiles)
+        {
+            ulong result = 0;
+            for (int row = 0; tiles != 0; row += 256, tiles >>= 8) { result |= table[row + (int)(tiles & 255)]; }
+            return result;
+        }
+
+        private static ulong[] SpreadTable(ulong[] perTile)
+        {
+            ulong[] table = new ulong[Bytes * 256];
+            for (int row = 0; row < Bytes; row++)
+            {
+                for (int value = 1; value < 256; value++)
+                {
+                    for (int bit = 0; bit < 8; bit++)
+                    {
+                        if ((value & (1 << bit)) != 0 && row * 8 + bit < perTile.Length) { table[row * 256 + value] |= perTile[row * 8 + bit]; }
+                    }
+                }
+            }
+            return table;
+        }
+
         public BotBoard(string[] names, string[] parentNames, int[][] adjacent, int[] player1Bench, int[] player2Bench)
         {
             Names = names;
@@ -30,6 +65,17 @@ namespace WarcryBot
                 if (names[i] == "PlayerOneGoalSpace") { Player1Goal = i; }
                 if (names[i] == "PlayerTwoGoalSpace") { Player2Goal = i; }
             }
+
+            if (names.Length > 64) { throw new System.ArgumentException("The bot's tile sets hold 64 tiles; this board has " + names.Length); }
+            ulong[] outOf = new ulong[names.Length], into = new ulong[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (NameHasInfirmary[i]) { InfirmaryMask |= Bit(i); }
+                if (ParentHasBench[i]) { BenchMask |= Bit(i); }
+                foreach (int next in adjacent[i]) { outOf[i] |= Bit(next); into[next] |= Bit(i); }
+            }
+            stepsOut = SpreadTable(outOf);
+            stepsIn = SpreadTable(into);
         }
 
         public int IndexOf(string name)

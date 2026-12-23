@@ -12,10 +12,6 @@ namespace WarcryBot
         private int[] freeStack;    // freed slots, most recent on top
         private int freeCount;
 
-        // A copy shares its arrays with the original until either one changes: the search
-        // copies the game thousands of times a turn and most of these never change
-        private bool shared;
-
         public int Count { get; private set; }
 
         public StatusDict() : this(4) { }
@@ -29,33 +25,35 @@ namespace WarcryBot
             freeStack = new int[capacity];
         }
 
-        private StatusDict(StatusDict source)
+        public StatusDict Clone()
         {
-            keys = source.keys;
-            values = source.values;
-            used = source.used;
-            freeStack = source.freeStack;
+            StatusDict copy = new StatusDict(keys.Length);
+            copy.CopyFrom(this);
+            return copy;
+        }
+
+        // Turns this one into a copy of the other without making anything new, unless it's too small
+        public void CopyFrom(StatusDict source)
+        {
             slotCount = source.slotCount;
             freeCount = source.freeCount;
             Count = source.Count;
-            shared = true;
-        }
-
-        public StatusDict Clone()
-        {
-            shared = true;
-            return new StatusDict(this);
-        }
-
-        // Takes its own copy of the arrays before the first change after a Clone
-        private void Own()
-        {
-            if (!shared) { return; }
-            keys = (int[])keys.Clone();
-            values = (int[])values.Clone();
-            used = (bool[])used.Clone();
-            freeStack = (int[])freeStack.Clone();
-            shared = false;
+            if (slotCount == 0) { return; }
+            if (keys.Length < slotCount)
+            {
+                int size = source.keys.Length;
+                keys = new int[size];
+                values = new int[size];
+                used = new bool[size];
+                freeStack = new int[size];
+            }
+            for (int i = 0; i < slotCount; i++)
+            {
+                keys[i] = source.keys[i];
+                values[i] = source.values[i];
+                used[i] = source.used[i];
+            }
+            for (int i = 0; i < freeCount; i++) { freeStack[i] = source.freeStack[i]; }
         }
 
         private int Find(int key)
@@ -88,7 +86,7 @@ namespace WarcryBot
         public void Set(int key, int value)
         {
             int slot = Find(key);
-            if (slot >= 0) { Own(); values[slot] = value; }
+            if (slot >= 0) { values[slot] = value; }
             else { Insert(key, value); }
         }
 
@@ -96,7 +94,7 @@ namespace WarcryBot
         public void AddOrIncrease(int key, int value)
         {
             int slot = Find(key);
-            if (slot >= 0) { Own(); values[slot] += value; }
+            if (slot >= 0) { values[slot] += value; }
             else { Insert(key, value); }
         }
 
@@ -104,7 +102,6 @@ namespace WarcryBot
         {
             int slot = Find(key);
             if (slot < 0) { return false; }
-            Own();
             used[slot] = false;
             freeStack[freeCount++] = slot;
             Count--;
@@ -114,7 +111,6 @@ namespace WarcryBot
         public void Clear()
         {
             if (slotCount == 0) { return; }
-            Own();
             for (int i = 0; i < slotCount; i++) { used[i] = false; }
             slotCount = 0;
             freeCount = 0;
@@ -139,7 +135,6 @@ namespace WarcryBot
 
         private void Insert(int key, int value)
         {
-            Own();
             int slot;
             if (freeCount > 0)
             {

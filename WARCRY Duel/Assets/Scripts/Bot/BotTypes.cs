@@ -64,15 +64,10 @@ namespace WarcryBot
             values.Clear();
         }
 
-        public EffectList Clone()
+        public void CopyFrom(EffectList source)
         {
-            EffectList copy = new EffectList();
-            if (Count > 0)
-            {
-                copy.keys = new List<int>(keys);
-                copy.values = new List<int>(values);
-            }
-            return copy;
+            Clear();
+            for (int i = 0; i < source.Count; i++) { Add(source.KeyAt(i), source.ValueAt(i)); }
         }
 
         public override string ToString()
@@ -104,7 +99,11 @@ namespace WarcryBot
         public EffectList MoveEffects { get { return moveEffects ?? (moveEffects = new EffectList()); } set { moveEffects = value; } }
 
         private static bool None(EffectList list) { return list == null || list.Count == 0; }
-        private static EffectList Copy(EffectList list) { return None(list) ? null : list.Clone(); }
+        private static void Copy(EffectList source, ref EffectList copy)
+        {
+            if (None(source)) { copy?.Clear(); return; }
+            (copy ?? (copy = new EffectList())).CopyFrom(source);
+        }
 
         public bool IsEmpty
         {
@@ -115,22 +114,32 @@ namespace WarcryBot
             }
         }
 
-        public BotIncoming Clone()
+        public void CopyFrom(BotIncoming source)
         {
-            if (IsEmpty) { return new BotIncoming(); }
-            return new BotIncoming
-            {
-                Damage = Damage,
-                Block = Block,
-                RemoveAllDebuffs = RemoveAllDebuffs,
-                selfBuffs = Copy(selfBuffs),
-                selfDebuffs = Copy(selfDebuffs),
-                selfBuffsRemove = Copy(selfBuffsRemove),
-                selfDebuffsRemove = Copy(selfDebuffsRemove),
-                enemyBuffs = Copy(enemyBuffs),
-                enemyDebuffs = Copy(enemyDebuffs),
-                moveEffects = Copy(moveEffects)
-            };
+            Damage = source.Damage;
+            Block = source.Block;
+            RemoveAllDebuffs = source.RemoveAllDebuffs;
+            Copy(source.selfBuffs, ref selfBuffs);
+            Copy(source.selfDebuffs, ref selfDebuffs);
+            Copy(source.selfBuffsRemove, ref selfBuffsRemove);
+            Copy(source.selfDebuffsRemove, ref selfDebuffsRemove);
+            Copy(source.enemyBuffs, ref enemyBuffs);
+            Copy(source.enemyDebuffs, ref enemyDebuffs);
+            Copy(source.moveEffects, ref moveEffects);
+        }
+
+        // The same as a new one, keeping its lists for the next time
+        public void Reset()
+        {
+            Damage = 0;
+            Block = RemoveAllDebuffs = false;
+            selfBuffs?.Clear();
+            selfDebuffs?.Clear();
+            selfBuffsRemove?.Clear();
+            selfDebuffsRemove?.Clear();
+            enemyBuffs?.Clear();
+            enemyDebuffs?.Clear();
+            moveEffects?.Clear();
         }
 
         public override string ToString()
@@ -174,12 +183,40 @@ namespace WarcryBot
 
         public BotFigure Clone()
         {
-            BotFigure copy = (BotFigure)MemberwiseClone();
-            copy.Cooldowns = (int[])Cooldowns.Clone();
-            copy.Buffs = Buffs.Clone();
-            copy.Debuffs = Debuffs.Clone();
-            copy.Incoming = Incoming.Clone();
+            BotFigure copy = new BotFigure();
+            copy.CopyFrom(this);
             return copy;
+        }
+
+        // Every field above has to be copied here
+        public void CopyFrom(BotFigure source)
+        {
+            Index = source.Index;
+            ObjectName = source.ObjectName;
+            Kind = source.Kind;
+            Owner = source.Owner;
+            Tile = source.Tile;
+            Removed = source.Removed;
+            Hp = source.Hp;
+            MaxHp = source.MaxHp;
+            Atk = source.Atk;
+            Def = source.Def;
+            Mp = source.Mp;
+            Spawnable = source.Spawnable;
+            AbleToFight = source.AbleToFight;
+            Defeated = source.Defeated;
+            LifestealAbility = source.LifestealAbility;
+            CanReceiveEffects = source.CanReceiveEffects;
+            TeamUnit = source.TeamUnit;
+            FreshEffects = source.FreshEffects;
+            Moves = source.Moves;                   // never change, so copies share them
+            CooldownKey = source.CooldownKey;
+            if (Cooldowns == null || Cooldowns.Length != source.Cooldowns.Length) { Cooldowns = new int[source.Cooldowns.Length]; }
+            for (int i = 0; i < Cooldowns.Length; i++) { Cooldowns[i] = source.Cooldowns[i]; }
+            Buffs.CopyFrom(source.Buffs);
+            Debuffs.CopyFrom(source.Debuffs);
+            Incoming.CopyFrom(source.Incoming);
+            BlockAllHits = source.BlockAllHits;
         }
 
         public override string ToString() { return ObjectName; }

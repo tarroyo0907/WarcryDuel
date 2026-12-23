@@ -37,48 +37,151 @@ namespace WarcryBot
 
         public static int Other(int player) { return player == 1 ? 2 : 1; }
 
+        // Copies come from a pile of used ones, one pile per thread: making new ones by the
+        // million kept the memory clean-up so busy that 20 cores were slower than one. Release
+        // gives a copy back; one that never is just gets cleaned up as usual.
+        [ThreadStatic] private static Stack<BotGameState> used;
+        private bool released;
+
         public BotGameState Clone()
         {
-            BotGameState copy = (BotGameState)MemberwiseClone();
-            copy.Figures = new List<BotFigure>(Figures.Count);
-            foreach (BotFigure figure in Figures) { copy.Figures.Add(figure.Clone()); }
-            copy.PendingDefeated = new List<int>(PendingDefeated);
-            copy.KnockedOut = (int[])KnockedOut.Clone();
-            copy.PlayerMoveEffects = new StatusDict[] { null, PlayerMoveEffects[1].Clone(), PlayerMoveEffects[2].Clone() };
+            BotGameState copy = used != null && used.Count > 0 ? used.Pop() : new BotGameState();
+            copy.released = false;
+            copy.CopyFrom(this);
             return copy;
         }
 
-        #region Queries
-        public bool IsOccupied(int tile)
+        // Only for a copy nothing else will look at again
+        public void Release()
         {
-            foreach (BotFigure figure in Figures)
-            {
-                if (!figure.Removed && figure.Tile == tile) { return true; }
-            }
-            return false;
+            if (released) { throw new InvalidOperationException("This copy of the game was already given back"); }
+            released = true;
+            if (used == null) { used = new Stack<BotGameState>(); }
+            if (used.Count < 4096) { used.Push(this); }
         }
 
-        // Figurine.GetPossiblePositions: the tiles reachable at each step, or null
-        public List<int>[] PossiblePositionLevels(BotFigure figure)
+        private readonly List<BotFigure> spareFigures = new List<BotFigure>();
+
+        private BotFigure AddFigure(BotFigure source)
         {
-            if (figure.Removed) { return null; }
-            return GameRules.ReachableTiles(figure.Tile, figure.Mp, tile => Board.Adjacent[tile], IsOccupied);
+            BotFigure figure;
+            if (spareFigures.Count > 0)
+            {
+                figure = spareFigures[spareFigures.Count - 1];
+                spareFigures.RemoveAt(spareFigures.Count - 1);
+            }
+            else { figure = new BotFigure(); }
+            figure.CopyFrom(source);
+            Figures.Add(figure);
+            return figure;
+        }
+
+        // Every field above has to be copied here
+        public void CopyFrom(BotGameState source)
+        {
+            Board = source.Board;
+            RockTemplate = source.RockTemplate;
+            Turn = source.Turn;
+            TurnNumber = source.TurnNumber;
+            MovementTurns = source.MovementTurns;
+            CanAttack = source.CanAttack;
+            ExternalUsed = source.ExternalUsed;
+            Winner = source.Winner;
+            PendingDefeated.Clear();
+            for (int i = 0; i < source.PendingDefeated.Count; i++) { PendingDefeated.Add(source.PendingDefeated[i]); }
+            for (int player = 1; player <= 2; player++)
+            {
+                KnockedOut[player] = source.KnockedOut[player];
+                PlayerMoveEffects[player].CopyFrom(source.PlayerMoveEffects[player]);
+            }
+
+            int count = source.Figures.Count;
+            while (Figures.Count > count)
+            {
+                spareFigures.Add(Figures[Figures.Count - 1]);
+                Figures.RemoveAt(Figures.Count - 1);
+            }
+            for (int i = 0; i < count; i++)
+            {
+                if (i < Figures.Count) { Figures[i].CopyFrom(source.Figures[i]); }
+                else { AddFigure(source.Figures[i]); }
+            }
+        }
+
+        #region Queries
+        public ulong OccupiedTiles()
+        {
+            ulong tiles = 0;
+            for (int i = 0; i < Figures.Count; i++)
+            {
+                BotFigure figure = Figures[i];
+                if (!figure.Removed && figure.Tile >= 0) { tiles |= BotBoard.Bit(figure.Tile); }
+            }
+            return tiles;
+        }
+
+        // GameRules.ReachableTiles, as a set: within the figure's movement points, never through
+        // or onto an occupied tile
+        public ulong ReachableTiles(BotFigure figure)
+        {
+            if (figure.Removed || figure.Tile < 0) { return 0; }
+            ulong free = ~OccupiedTiles(), reached = 0, edge = BotBoard.Bit(figure.Tile);
+            for (int step = 0; step < figure.Mp && edge != 0; step++)
+            {
+                edge = Board.StepsFrom(edge) & free & ~reached;
+                reached |= edge;
+            }
+            return reached;
+        }
+
+        // The same tiles nearest first, in the order the game finds them. Returns how many.
+        public int ReachableTiles(BotFigure figure, Span<int> tiles)
+        {
+            if (figure.Removed || figure.Tile < 0 || figure.Mp <= 0) { return 0; }
+            ulong seen = OccupiedTiles();
+            int count = 0;
+            foreach (int tile in Board.Adjacent[figure.Tile])
+            {
+                if ((seen & BotBoard.Bit(tile)) != 0) { continue; }
+                seen |= BotBoard.Bit(tile);
+                tiles[count++] = tile;
+            }
+            int from = 0;
+            for (int step = 1; step < figure.Mp; step++)
+            {
+                int to = count;
+                for (; from < to; from++)
+                {
+                    foreach (int tile in Board.Adjacent[tiles[from]])
+                    {
+                        if ((seen & BotBoard.Bit(tile)) != 0) { continue; }
+                        seen |= BotBoard.Bit(tile);
+                        tiles[count++] = tile;
+                    }
+                }
+            }
+            return count;
         }
 
         // Every tile the figure could move to, once each
         public List<int> PossiblePositions(BotFigure figure)
         {
-            List<int> result = new List<int>();
-            List<int>[] levels = PossiblePositionLevels(figure);
-            if (levels == null) { return result; }
-            foreach (List<int> level in levels)
-            {
-                foreach (int tile in level)
-                {
-                    if (!result.Contains(tile)) { result.Add(tile); }
-                }
-            }
+            Span<int> tiles = stackalloc int[64];
+            int count = ReachableTiles(figure, tiles);
+            List<int> result = new List<int>(count);
+            for (int i = 0; i < count; i++) { result.Add(tiles[i]); }
             return result;
+        }
+
+        // The other player's figure on a tile, unless it's already knocked out
+        public BotFigure EnemyAt(int tile, int owner)
+        {
+            for (int i = 0; i < Figures.Count; i++)
+            {
+                BotFigure other = Figures[i];
+                if (other.Tile == tile && !other.Removed && other.Owner != owner && !other.Defeated) { return other; }
+            }
+            return null;
         }
 
         // Figurine.GetPossibleTargets: enemies on the figure's neighbouring tiles
@@ -88,26 +191,31 @@ namespace WarcryBot
             if (figure.Removed) { return targets; }
             foreach (int tile in Board.Adjacent[figure.Tile])
             {
-                foreach (BotFigure other in Figures)
-                {
-                    if (other.Removed || other.Owner == figure.Owner || other.Defeated) { continue; }
-                    if (other.Tile == tile) { targets.Add(other); }
-                }
+                BotFigure enemy = EnemyAt(tile, figure.Owner);
+                if (enemy != null) { targets.Add(enemy); }
             }
             return targets;
         }
 
         // The moves BattleUI accepts in a fight: off cooldown, not Passive or External
+        public bool CanUseInFight(BotFigure figure, int slot)
+        {
+            BotMove move = figure.Moves[slot];
+            return move != null && GameRules.CanUseInFight(move.Type, move.Name, figure.GetCooldown(slot), figure.Buffs.Get((int)SE.Lifesteal));
+        }
+
         public List<int> UsableFightMoves(BotFigure figure)
         {
             List<int> slots = new List<int>(3);
-            for (int slot = 0; slot < 3; slot++)
-            {
-                BotMove move = figure.Moves[slot];
-                if (move == null) { continue; }
-                if (GameRules.CanUseInFight(move.Type, move.Name, figure.GetCooldown(slot), figure.Buffs.Get((int)SE.Lifesteal))) { slots.Add(slot); }
-            }
+            for (int slot = 0; slot < 3; slot++) { if (CanUseInFight(figure, slot)) { slots.Add(slot); } }
             return slots;
+        }
+
+        public int UsableFightMoves(BotFigure figure, Span<int> slots)
+        {
+            int count = 0;
+            for (int slot = 0; slot < 3; slot++) { if (CanUseInFight(figure, slot)) { slots[count++] = slot; } }
+            return count;
         }
 
         public BotFigure FindFigure(string objectName)
@@ -126,7 +234,7 @@ namespace WarcryBot
         {
             if (IsOver || figure.Removed || figure.Owner != Turn || MovementTurns < 1) { return false; }
             if (Board.NameHasInfirmary[figure.Tile] || IsWaiting(figure)) { return false; }
-            return PossiblePositions(figure).Contains(tile);
+            return tile >= 0 && (ReachableTiles(figure) & BotBoard.Bit(tile)) != 0;
         }
 
         public static bool IsWaiting(BotFigure figure)
@@ -155,9 +263,18 @@ namespace WarcryBot
         // holds one of the figure's team is knocked out
         private void CheckForSurroundKill(BotFigure figure)
         {
-            foreach (BotFigure enemy in Targets(figure))
+            if (figure.Removed) { return; }
+            ulong team = 0;
+            for (int i = 0; i < Figures.Count; i++)
             {
-                if (Targets(enemy).Count == Board.Adjacent[enemy.Tile].Length) { Defeated(enemy); }
+                BotFigure other = Figures[i];
+                if (!other.Removed && !other.Defeated && other.Tile >= 0 && other.Owner == figure.Owner) { team |= BotBoard.Bit(other.Tile); }
+            }
+            foreach (int tile in Board.Adjacent[figure.Tile])
+            {
+                if ((Board.StepsFrom(BotBoard.Bit(tile)) & ~team) != 0) { continue; }
+                BotFigure enemy = EnemyAt(tile, figure.Owner);
+                if (enemy != null) { Defeated(enemy); }
             }
         }
 
@@ -183,15 +300,16 @@ namespace WarcryBot
         private void SendUnitsToInfirmary()
         {
             if (PendingDefeated.Count == 0) { return; }
-            List<int> pending = new List<int>(PendingDefeated);
+            Span<int> pending = stackalloc int[PendingDefeated.Count];
+            for (int i = 0; i < pending.Length; i++) { pending[i] = PendingDefeated[i]; }
             PendingDefeated.Clear();
 
-            List<int> done = new List<int>();
+            ulong done = 0;
             foreach (int index in pending)
             {
                 BotFigure figure = Figures[index];
-                if (figure.Removed || done.Contains(index)) { continue; }
-                done.Add(index);
+                if (figure.Removed || (done & (1UL << index)) != 0) { continue; }
+                done |= 1UL << index;
 
                 if (figure.Spawnable)
                 {
@@ -215,16 +333,16 @@ namespace WarcryBot
 
             int[] bench = Board.Bench[figure.Owner];
             int benchCount = bench.Length;
-            int emptySlot = GameRules.InfirmaryShuffleStart(benchCount, slot => UnitAt(bench[slot], figure) != null);
+            shuffleFor = figure;
+            if (benchSlotTaken == null) { benchSlotTaken = slot => UnitAt(Board.Bench[shuffleFor.Owner][slot], shuffleFor) != null; }
+            int emptySlot = GameRules.InfirmaryShuffleStart(benchCount, benchSlotTaken);
             if (emptySlot < 0) { return; }
 
-            List<BotFigure> units = new List<BotFigure>();
-            for (int slot = emptySlot + 1; slot < benchCount; slot++) { units.Add(UnitAt(bench[slot], figure)); }
-            for (int i = 0; i < units.Count; i++)
+            // Each unit moves into the slot just emptied, so none is found twice
+            for (int slot = emptySlot + 1; slot < benchCount; slot++)
             {
-                BotFigure unit = units[i];
+                BotFigure unit = UnitAt(bench[slot], figure);
                 if (unit == null) { continue; }
-                int slot = emptySlot + 1 + i;
                 if (Board.Names[bench[slot]] == "Infirmary")
                 {
                     unit.Debuffs.Remove((int)SE.Wait);
@@ -235,10 +353,14 @@ namespace WarcryBot
             figure.Tile = bench[benchCount - 1];
         }
 
+        private Func<int, bool> benchSlotTaken;     // kept, so a knockout doesn't make a new one
+        private BotFigure shuffleFor;
+
         private BotFigure UnitAt(int tile, BotFigure except)
         {
-            foreach (BotFigure other in Figures)
+            for (int i = 0; i < Figures.Count; i++)
             {
+                BotFigure other = Figures[i];
                 if (other != except && !other.Removed && other.Owner == except.Owner && other.Tile == tile) { return other; }
             }
             return null;
@@ -299,7 +421,7 @@ namespace WarcryBot
                 figure.Hp = 0;
                 Defeated(figure);
             }
-            figure.Incoming = new BotIncoming();
+            figure.Incoming.Reset();
         }
         #endregion
 
@@ -309,7 +431,7 @@ namespace WarcryBot
         {
             if (IsOver || attacker.Removed || target.Removed || attacker.Owner != Turn || !CanAttack || !attacker.AbleToFight) { return false; }
             if (target.Owner == attacker.Owner || Board.ParentHasBench[attacker.Tile]) { return false; }
-            return Targets(attacker).Contains(target);
+            return !target.Defeated && target.Tile >= 0 && (Board.StepsFrom(BotBoard.Bit(attacker.Tile)) & BotBoard.Bit(target.Tile)) != 0;
         }
 
         // A whole fight, from both moves to the end of the turn. The real game reaches the same
@@ -317,7 +439,7 @@ namespace WarcryBot
         public bool Fight(BotFigure attacker, BotFigure defender, int attackerSlot, int defenderSlot, PushChooser chooser)
         {
             if (!CanAttackWith(attacker, defender)) { return false; }
-            if (!UsableFightMoves(attacker).Contains(attackerSlot) || !UsableFightMoves(defender).Contains(defenderSlot)) { return false; }
+            if (!CanUseInFight(attacker, attackerSlot) || !CanUseInFight(defender, defenderSlot)) { return false; }
 
             ResolveClash(attacker, defender, attackerSlot, defenderSlot);
 
@@ -343,9 +465,9 @@ namespace WarcryBot
         // hits land at 0.25s, 0.5s and 0.75s, each queued right after the last one lands.
         private void ResolveClash(BotFigure attacker, BotFigure defender, int attackerSlot, int defenderSlot)
         {
-            MoveRun attackerRun = NewRun(attacker, defender, attackerSlot);
-            MoveRun defenderRun = NewRun(defender, attacker, defenderSlot);
-            MoveRun[] runs = attacker.Owner == 1 ? new[] { attackerRun, defenderRun } : new[] { defenderRun, attackerRun };
+            bool attackerFirst = attacker.Owner == 1;
+            SetRun(runs[attackerFirst ? 0 : 1], attacker, defender, attackerSlot);
+            SetRun(runs[attackerFirst ? 1 : 0], defender, attacker, defenderSlot);
 
             foreach (MoveRun run in runs) { StartMove(run); }
 
@@ -375,10 +497,17 @@ namespace WarcryBot
             defender.SetCooldown(defenderSlot, defender.Moves[defenderSlot].Cooldown);
         }
 
-        private static MoveRun NewRun(BotFigure user, BotFigure target, int slot)
+        private readonly MoveRun[] runs = { new MoveRun(), new MoveRun() };
+
+        private static void SetRun(MoveRun run, BotFigure user, BotFigure target, int slot)
         {
-            int attack = GameRules.AttackWithBuffs(user.Atk, user.HasBuff(SE.AttackUp));
-            return new MoveRun { User = user, Target = target, Move = user.Moves[slot], Slot = slot, Attack = attack };
+            run.User = user;
+            run.Target = target;
+            run.Move = user.Moves[slot];
+            run.Slot = slot;
+            run.Attack = GameRules.AttackWithBuffs(user.Atk, user.HasBuff(SE.AttackUp));
+            run.Aborted = false;
+            run.ShurikenHits = 0;
         }
 
         // The part of each MoveManager move that runs before its first wait
@@ -464,8 +593,8 @@ namespace WarcryBot
                 BotFigure user = pass == 0 ? defender : attacker;
                 StatusDict queue = PlayerMoveEffects[player];
 
-                List<int> effects = new List<int>();
-                for (int k = 0; k < queue.Count; k++) { effects.Add(queue.KeyAt(k)); }
+                Span<int> effects = stackalloc int[queue.Count];
+                for (int k = 0; k < effects.Length; k++) { effects[k] = queue.KeyAt(k); }
 
                 foreach (int effect in effects)
                 {
@@ -473,11 +602,15 @@ namespace WarcryBot
                     {
                         // Nothing to push once the figure is knocked out: in the infirmary, or a
                         // rock that was despawned
-                        List<int>[] levels = battleFigure.Removed || Board.ParentHasBench[battleFigure.Tile] ? null : PossiblePositionLevels(battleFigure);
-                        if (levels != null)
+                        List<int> options = pushOptions;
+                        options.Clear();
+                        if (!battleFigure.Removed && !Board.ParentHasBench[battleFigure.Tile] && battleFigure.Mp > 0)
                         {
-                            List<int> options = new List<int>();
-                            foreach (int tile in levels[0]) { if (!options.Contains(tile)) { options.Add(tile); } }
+                            ulong occupied = OccupiedTiles();
+                            foreach (int tile in Board.Adjacent[battleFigure.Tile]) { if ((occupied & BotBoard.Bit(tile)) == 0) { options.Add(tile); } }
+                        }
+                        if (options.Count > 0)
+                        {
                             int choice = chooser != null ? chooser(this, battleFigure, options, Other(player)) : options[0];
                             if (!options.Contains(choice)) { choice = options[0]; }
                             MovementSequence(battleFigure, choice);
@@ -491,6 +624,8 @@ namespace WarcryBot
                 }
             }
         }
+
+        private readonly List<int> pushOptions = new List<int>();
 
         // Multiplayer_GameManager.GrowingFlamesMoveEffect: hits the burned figure's teammates
         // next to the tile it stood on at the end of the fight, even if the hit knocked it out
@@ -547,19 +682,20 @@ namespace WarcryBot
                 }
             }
 
-            List<BotFigure> ticked = new List<BotFigure>();
+            ulong ticked = 0;
             foreach (BotFigure figure in Figures)
             {
                 if (figure.Removed || figure.Owner == Turn) { continue; }     // the player whose turn just ended
-                if (TickStatusEffects(figure)) { ticked.Add(figure); }
+                if (TickStatusEffects(figure)) { ticked |= 1UL << figure.Index; }
             }
 
             if (fromEndTurnButton) { SendUnitsToInfirmary(); }
 
             // Half a second later each tick checks for a knockout (OnDefeatedByStatusEffect)
-            foreach (BotFigure figure in ticked)
+            for (int i = 0; ticked != 0; i++, ticked >>= 1)
             {
-                if (figure.Hp <= 0 && !figure.Removed)
+                BotFigure figure = Figures[i];
+                if ((ticked & 1) != 0 && figure.Hp <= 0 && !figure.Removed)
                 {
                     figure.Hp = 0;
                     Defeated(figure);
@@ -573,7 +709,9 @@ namespace WarcryBot
         private bool TickStatusEffects(BotFigure figure)
         {
             bool checks = false;
-            foreach (int effect in Keys(figure.Buffs))
+            Span<int> buffs = stackalloc int[figure.Buffs.Count];
+            Keys(figure.Buffs, buffs);
+            foreach (int effect in buffs)
             {
                 if (IsPersistent(effect) || (figure.FreshEffects & (1 << effect)) != 0) { continue; }
                 int stacks = figure.Buffs.Get(effect) - 1;
@@ -581,7 +719,9 @@ namespace WarcryBot
                 checks = true;
             }
 
-            foreach (int effect in Keys(figure.Debuffs))
+            Span<int> debuffs = stackalloc int[figure.Debuffs.Count];
+            Keys(figure.Debuffs, debuffs);
+            foreach (int effect in debuffs)
             {
                 if ((figure.FreshEffects & (1 << effect)) != 0) { continue; }
                 switch ((SE)effect)
@@ -605,11 +745,9 @@ namespace WarcryBot
             return checks;
         }
 
-        private static List<int> Keys(StatusDict dict)
+        private static void Keys(StatusDict dict, Span<int> keys)
         {
-            List<int> keys = new List<int>(dict.Count);
-            for (int i = 0; i < dict.Count; i++) { keys.Add(dict.KeyAt(i)); }
-            return keys;
+            for (int i = 0; i < keys.Length; i++) { keys[i] = dict.KeyAt(i); }
         }
         #endregion
 
@@ -658,8 +796,28 @@ namespace WarcryBot
         // Which tiles or figures each External Move accepts, for building the list of actions
         public List<int> FortificationTiles(BotFigure figure)
         {
-            List<int>[] levels = PossiblePositionLevels(figure);
-            return levels == null ? new List<int>() : new List<int>(levels[0]);
+            List<int> tiles = new List<int>();
+            foreach (int tile in Board.Adjacent[figure.Tile]) { if (CanFortify(figure, tile)) { tiles.Add(tile); } }
+            return tiles;
+        }
+
+        public bool CanFortify(BotFigure figure, int tile)
+        {
+            if (tile < 0 || figure.Removed || figure.Mp <= 0) { return false; }
+            return (Board.StepsFrom(BotBoard.Bit(figure.Tile)) & ~OccupiedTiles() & BotBoard.Bit(tile)) != 0;
+        }
+
+        // Whether UseExternal would accept this unit as the target, for the moves that take one
+        public bool CanTarget(BotFigure figure, int slot, BotFigure target)
+        {
+            if (!IsOwnAndNotInInfirmary(figure, target) || !target.CanReceiveEffects) { return false; }
+            switch (figure.Moves[slot].Id)
+            {
+                case MoveId.FruitfulFury: return figure.HasBuff(SE.Lifesteal);
+                case MoveId.CleansingRose: return IsNextTo(figure, target) && target.Debuffs.Count > 0;
+                case MoveId.Rejuvinate: return IsNextTo(figure, target);
+                default: return false;
+            }
         }
 
         private bool IsOwnAndNotInInfirmary(BotFigure figure, BotFigure target)
@@ -674,9 +832,9 @@ namespace WarcryBot
 
         private bool Fortification(BotFigure figure, int tile)
         {
-            if (tile < 0 || Board.ParentHasBench[tile] || !FortificationTiles(figure).Contains(tile)) { return false; }
+            if (tile < 0 || Board.ParentHasBench[tile] || !CanFortify(figure, tile)) { return false; }
 
-            string rockName = $"Player {figure.Owner} - Rock_Spawnable(Clone)";
+            string rockName = figure.Owner == 1 ? "Player 1 - Rock_Spawnable(Clone)" : "Player 2 - Rock_Spawnable(Clone)";
             BotFigure oldRock = FindFigure(rockName);
             if (oldRock != null)
             {
@@ -684,17 +842,16 @@ namespace WarcryBot
                 oldRock.Tile = -1;
             }
 
-            BotFigure rock = RockTemplate.Clone();
-            rock.Index = Figures.Count;
+            BotFigure rock = AddFigure(RockTemplate);
+            rock.Index = Figures.Count - 1;
             rock.ObjectName = rockName;
             rock.Owner = figure.Owner;
             rock.Tile = tile;
             rock.Removed = false;
             rock.TeamUnit = false;
-            rock.Debuffs = new StatusDict();
+            rock.Debuffs.Clear();
             rock.FreshEffects = 0;
             Gain(rock, rock.Debuffs, (int)SE.Decay, GameRules.RockDecayStacks);
-            Figures.Add(rock);
 
             CheckForSurroundKill(rock);
             return true;
