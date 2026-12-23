@@ -119,6 +119,8 @@ namespace WarcryBot
             // Only for the bot's own turns, not the ones considered further on
             public string FinalPosition;
             public double Penalty;
+            public double Danger;               // the chance the opponent can then force their way onto the bot's goal...
+            public double Promise;              // ...and the bot onto theirs
             public double Value;                // the latest search's answer, penalty included
         }
 
@@ -368,13 +370,33 @@ namespace WarcryBot
                 BotGameState end = candidate.End;
                 candidate.FinalPosition = end != null && !end.IsOver ? (RepeatByFormation ? FormationKey(end, me) : PositionKey(end)) : null;
                 candidate.Penalty = PenaltyOf(candidate, couldMove);
-                candidate.Value = candidate.Static - candidate.Penalty + random.NextDouble() * 0.01;
+                candidate.Danger = candidate.Promise = 0;
                 ranked.Add(candidate);
             }
             if (win != null)
             {
                 win.Value = win.Static;
                 return Plan(start, turns, win, 0, 1, clock);
+            }
+
+            // What the opponent could force after each turn comes first: turns that let them
+            // through drop to the bottom, so the time goes to the ones that hold
+            if (RaceSearch)
+            {
+                System.Threading.Tasks.Parallel.For(0, Math.Min(Workers, ranked.Count), worker =>
+                {
+                    for (int i = worker; i < ranked.Count && !Late(); i += Math.Min(Workers, ranked.Count))
+                    {
+                        BotGameState end = ranked[i].End;
+                        if (end == null || end.IsOver) { continue; }
+                        ranked[i].Danger = RaceChance(end, BotGameState.Other(me), RaceMoves);
+                        if (ranked[i].Danger < 1 && CanReachGoal(end, me)) { ranked[i].Promise = DefendedChance(end, me, RaceMoves); }
+                    }
+                });
+            }
+            foreach (Candidate candidate in ranked)
+            {
+                candidate.Value = WithRace(candidate, candidate.Static) - candidate.Penalty + random.NextDouble() * 0.01;
             }
 
             ranked.Sort((x, y) => y.Value.CompareTo(x.Value));
@@ -395,9 +417,17 @@ namespace WarcryBot
                     width += more;
                 }
 
-                // A step cut short only counts once it covers enough of the turns to trust its pick
-                if (done == 0 || (done < width && done < Math.Min(width, 4))) { break; }
-                best = BestOf(ranked, done);
+                // A step cut short only counts once it covers enough of the turns to trust its pick.
+                // If all it covered lose, a turn it didn't get to is the better bet.
+                bool enough = done > 0 && (done == width || done >= Math.Min(width, 4));
+                if (enough) { best = BestOf(ranked, done); }
+                if (Losing(best.Value))
+                {
+                    Candidate hope = null;
+                    for (int i = done; i < ranked.Count; i++) { if (!Losing(ranked[i].Value) && (hope == null || ranked[i].Value > hope.Value)) { hope = ranked[i]; } }
+                    if (hope != null) { best = hope; break; }
+                }
+                if (!enough) { break; }
                 searched = done;
                 reached = steps;
                 ranked.Sort(0, done, Comparer<Candidate>.Create((x, y) => y.Value.CompareTo(x.Value)));
@@ -437,7 +467,7 @@ namespace WarcryBot
                         ? FightAhead(candidate.BeforeFight, candidate.Attacker, candidate.Defender, me, steps - 1)
                         : AfterTurn(candidate.End, me, steps - 1, floor, double.MaxValue);
                     if (double.IsNaN(value)) { continue; }
-                    value -= candidate.Penalty;
+                    value = WithRace(candidate, value) - candidate.Penalty;
                     values[i] = value;
                     lock (gate) { bestSoFar = Math.Max(bestSoFar, value); }
                 }
@@ -464,6 +494,7 @@ namespace WarcryBot
         private double BestFrom(BotGameState state, int side, int steps, double floor, double ceiling)
         {
             if (Late()) { return double.NaN; }
+            if (RaceSearch && steps > 1 && RaceChance(state, side, RaceMoves) > 0.99) { return Later(evaluator.W.WinNextMove); }
             Turns turns = Turns.New(steps > 1);
             Explore(state, side, true, turns);
             if (turns.Best == double.MinValue)
@@ -514,28 +545,27 @@ namespace WarcryBot
         private bool Losing(double value) { return value <= -evaluator.W.WinNextMove * 0.5; }
 
         // Brings the turns worth looking into to the front of a sorted list: the best-looking ones,
-        // plus the ones that go for the other side's goal: attacking the unit on it or one
-        // shielding it, or stepping within reach of it. Those can win the game a turn later while
-        // looking ordinary as the turn ends, so they always get checked. Returns how many.
+        // each a different idea, plus the ones that go for the other side's goal: attacking the
+        // unit on it, stepping within reach of it, or attacking one shielding it. Those can win the
+        // game a turn later while looking ordinary as the turn ends, so they always get checked.
+        // Returns how many.
         private int PickTurns(Turns turns, int side, int steps)
         {
             int top = Math.Min(TurnBeam[steps], turns.Count), limit = GoalBeam[steps];
-            if (limit <= 0) { return top; }
-
             int goal = BotEvaluator.TargetGoal(turns.Items[0].IsFight ? turns.Items[0].BeforeFight.Board : turns.Items[0].End.Board, side);
             Span<int> seen = stackalloc int[top + limit];
-            for (int i = 0; i < top; i++) { seen[i] = TurnKind(turns.Items[i]); }
-
-            // Fights with the unit on the goal come first, then the rest, each best-looking first
-            int count = top;
-            for (int pass = 0; pass < 2; pass++)
+            int count = 0;
+            for (int pass = 0; pass < 4; pass++)
             {
-                for (int i = count; i < turns.Count && count < top + limit; i++)
+                int most = pass == 0 ? top : top + limit;
+                for (int i = count; i < turns.Count && count < most; i++)
                 {
                     Candidate turn = turns.Items[i];
-                    bool atGoal = turn.IsFight && turn.BeforeFight.Figures[turn.Defender].Tile == goal;
-                    if (atGoal != (pass == 0) || seen.Slice(0, count).IndexOf(TurnKind(turn)) >= 0 || !OpensGoal(turn, side, goal)) { continue; }
-                    seen[count] = TurnKind(turn);
+                    if (pass == 1 && !(turn.IsFight && turn.BeforeFight.Figures[turn.Defender].Tile == goal)) { continue; }
+                    if (pass == 2 && turn.IsFight) { continue; }
+                    int kind = TurnKind(turn);
+                    if (seen.Slice(0, count).IndexOf(kind) >= 0 || (pass > 0 && !OpensGoal(turn, side, goal))) { continue; }
+                    seen[count] = kind;
                     for (int j = i; j > count; j--) { turns.Items[j] = turns.Items[j - 1]; }
                     turns.Items[count++] = turn;
                 }
@@ -543,10 +573,16 @@ namespace WarcryBot
             return count;
         }
 
-        // Turns with the same fight, or the same figure moving without one, count as one kind
+        // Turns with the same fight, or the same figure moving to the same tile without one, count
+        // as one idea. Where it moves matters: next to the goal is nothing like onto a spawn point.
         private static int TurnKind(Candidate turn)
         {
-            return turn.IsFight ? 1000 + turn.Attacker * 100 + turn.Defender : turn.Mover;
+            if (turn.IsFight) { return 100000 + turn.Attacker * 100 + turn.Defender; }
+            for (int i = 0; i < turn.Steps.Count; i++)
+            {
+                if (KindOf(turn.Steps[i]) == BotAction.Kind.Move) { return turn.Mover * 100 + TileOf(turn.Steps[i]); }
+            }
+            return -1;
         }
 
         // Whether side could step onto the goal with its next turn, if a fight in this one knocks its target out
@@ -678,6 +714,188 @@ namespace WarcryBot
                    .Append(':').Append(figure.Buffs.Count).Append(':').Append(figure.Debuffs.Count).Append(';');
             }
             return key.ToString();
+        }
+        #endregion
+
+        #region Races to the goal
+        // A run at the goal: a side keeps stepping within reach of it, and the other must stop it
+        // every time. So few turns matter that this sees much further than the full search. The
+        // runner only steps, never fights, so it can do at least this well.
+        public bool RaceSearch = true;
+        public int RaceMoves = 2;           // how many times the runner may step within reach before the winning step
+
+        private double WithRace(Candidate candidate, double value)
+        {
+            double sure = evaluator.W.WinNextMove - 2000;
+            if (candidate.Danger > 0 && !Losing(value)) { value = Math.Min(value, value * (1 - candidate.Danger) - sure * candidate.Danger); }
+            if (candidate.Promise > 0 && !Losing(-value)) { value = Math.Max(value, value * (1 - candidate.Promise) + sure * candidate.Promise); }
+            return value;
+        }
+
+        // Whether one of side's figures could walk onto the goal in one move as the board stands
+        private static bool CanReachGoal(BotGameState state, int side)
+        {
+            ulong goal = BotBoard.Bit(BotEvaluator.TargetGoal(state.Board, side));
+            for (int i = 0; i < state.Figures.Count; i++) { if (Reaches(state, state.Figures[i], side, goal)) { return true; } }
+            return false;
+        }
+
+        private static bool Reaches(BotGameState state, BotFigure figure, int side, ulong goal)
+        {
+            return Runs(state, figure, side) && (state.ReachableTiles(figure) & goal) != 0;
+        }
+
+        private static bool Runs(BotGameState state, BotFigure figure, int side)
+        {
+            return !figure.Removed && figure.Owner == side && !figure.Spawnable && figure.Tile >= 0
+                && !state.Board.NameHasInfirmary[figure.Tile] && !BotGameState.IsWaiting(figure);
+        }
+
+        // The chance that side, about to move, can force a figure onto the goal
+        private double RaceChance(BotGameState state, int side, int moves)
+        {
+            if (state.IsOver) { return state.Winner == side ? 1 : 0; }
+            if (state.MovementTurns < 1) { return 0; }
+            if (CanReachGoal(state, side)) { return 1; }
+            if (moves <= 0) { return 0; }
+
+            double best = 0;
+            Span<int> tiles = stackalloc int[64];
+            for (int f = 0; f < state.Figures.Count && best < 0.999; f++)
+            {
+                BotFigure figure = state.Figures[f];
+                if (!Runs(state, figure, side) || evaluator.DistanceToGoal(figure) > figure.Mp * (moves + 1)) { continue; }
+                int count = state.ReachableTiles(figure, tiles);
+                for (int i = 0; i < count && best < 0.999; i++)
+                {
+                    if (evaluator.DistanceToGoal(side, tiles[i]) > figure.Mp) { continue; }
+                    BotGameState after = state.Clone();
+                    if (after.Move(after.Figures[f], tiles[i]))
+                    {
+                        if (!after.IsOver) { after.EndTurn(); }
+                        if (after.IsOver) { best = Math.Max(best, after.Winner == side ? 1 : 0); }
+                        else if (CanReachGoal(after, side)) { best = Math.Max(best, DefendedChance(after, side, moves)); }
+                    }
+                    after.Release();
+                }
+            }
+            return best;
+        }
+
+        // The same when the other side is about to answer a figure within reach of its goal: by
+        // blocking the way, attacking that figure, or winning first. It picks whichever holds best.
+        private double DefendedChance(BotGameState state, int side, int moves)
+        {
+            int defender = state.Turn;
+            if (defender == side) { return 0; }
+            if (state.MovementTurns > 0 && CanReachGoal(state, defender)) { return 0; }
+
+            double chance = Answers(state, side, moves, true, 1);
+            if (chance < 0.01 || state.ExternalUsed) { return chance; }
+
+            // An External Move first, then the step
+            Span<int> externals = stackalloc int[128];
+            int count = Externals(state, defender, externals);
+            for (int i = 0; i < count && chance >= 0.01; i++)
+            {
+                BotGameState after = state.Clone();
+                if (Apply(after, externals[i])) { chance = after.IsOver ? (after.Winner == side ? chance : 0) : Answers(after, side, moves, false, chance); }
+                after.Release();
+            }
+            return chance;
+        }
+
+        private double Answers(BotGameState state, int side, int moves, bool externalAfter, double chance)
+        {
+            chance = Answer(state, side, moves, externalAfter, -1, chance);
+            if (state.MovementTurns < 1) { return chance; }
+            int defender = state.Turn;
+            Span<int> tiles = stackalloc int[64];
+            for (int f = 0; f < state.Figures.Count; f++)
+            {
+                BotFigure figure = state.Figures[f];
+                if (figure.Removed || figure.Owner != defender || state.Board.NameHasInfirmary[figure.Tile] || BotGameState.IsWaiting(figure)) { continue; }
+                int count = state.ReachableTiles(figure, tiles);
+                for (int i = 0; i < count && chance >= 0.01; i++)
+                {
+                    BotGameState after = state.Clone();
+                    if (after.Move(after.Figures[f], tiles[i]))
+                    {
+                        chance = after.IsOver ? (after.Winner == side ? chance : 0) : Answer(after, side, moves, externalAfter, f, chance);
+                    }
+                    after.Release();
+                }
+            }
+            return chance;
+        }
+
+        // The runner's chance once the defender has stepped (mover, -1 for none): the least of
+        // ending the turn, an External Move, and attacking a figure that's within reach
+        private double Answer(BotGameState state, int side, int moves, bool externalAfter, int mover, double chance)
+        {
+            chance = Math.Min(chance, AfterAnswer(state, side, moves));
+            if (chance < 0.01) { return chance; }
+
+            if (state.CanAttack)
+            {
+                ulong goal = BotBoard.Bit(BotEvaluator.TargetGoal(state.Board, side));
+                for (int a = 0; a < state.Figures.Count; a++)
+                {
+                    BotFigure attacker = state.Figures[a];
+                    if ((mover >= 0 && a != mover) || attacker.Removed || attacker.Owner == side || !attacker.AbleToFight || state.Board.ParentHasBench[attacker.Tile]) { continue; }
+                    foreach (int tile in state.Board.Adjacent[attacker.Tile])
+                    {
+                        BotFigure runner = state.EnemyAt(tile, attacker.Owner);
+                        if (runner == null || !Reaches(state, runner, side, goal) || !state.CanAttackWith(attacker, runner)) { continue; }
+                        chance = Math.Min(chance, FightChance(state, a, runner.Index, side, moves));
+                        if (chance < 0.01) { return chance; }
+                    }
+                }
+            }
+
+            if (!externalAfter || state.ExternalUsed) { return chance; }
+            Span<int> externals = stackalloc int[128];
+            int count = Externals(state, state.Turn, externals);
+            for (int i = 0; i < count && chance >= 0.01; i++)
+            {
+                BotGameState after = state.Clone();
+                if (Apply(after, externals[i])) { chance = after.IsOver ? (after.Winner == side ? chance : 0) : Math.Min(chance, AfterAnswer(after, side, moves)); }
+                after.Release();
+            }
+            return chance;
+        }
+
+        private double AfterAnswer(BotGameState state, int side, int moves)
+        {
+            BotGameState after = state.Clone();
+            after.EndTurn();
+            double chance = RaceChance(after, side, moves - 1);
+            after.Release();
+            return chance;
+        }
+
+        // The defender attacks the runner, both mixing their fight moves as well as they can
+        private double FightChance(BotGameState state, int attacker, int runner, int side, int moves)
+        {
+            Span<int> attackerSlots = stackalloc int[3], runnerSlots = stackalloc int[3];
+            int rows = state.UsableFightMoves(state.Figures[attacker], attackerSlots);
+            int columns = state.UsableFightMoves(state.Figures[runner], runnerSlots);
+            if (rows == 0 || columns == 0) { return 1; }
+            Span<double> payoff = stackalloc double[9];
+            Span<double> odds = stackalloc double[3];
+            BotGameState after = state.Clone();
+            bool ok = true;
+            for (int r = 0; r < rows && ok; r++)
+            {
+                for (int c = 0; c < columns && ok; c++)
+                {
+                    if (r + c > 0) { after.CopyFrom(state); }
+                    ok = after.Fight(after.Figures[attacker], after.Figures[runner], attackerSlots[r], runnerSlots[c], evaluator.Push);
+                    payoff[r * columns + c] = ok ? -RaceChance(after, side, moves - 1) : 0;
+                }
+            }
+            after.Release();
+            return ok ? -SolveZeroSum(payoff, rows, columns, odds) : 1;
         }
         #endregion
 
