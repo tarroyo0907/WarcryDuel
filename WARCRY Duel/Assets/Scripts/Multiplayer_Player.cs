@@ -347,6 +347,7 @@ public class Multiplayer_Player : NetworkBehaviour
     {
         hasFigurineStartedMoving = false;
         bool hasFigurineStoppedMoving = false;
+        MatchLog.Action(MatchLog.Board(), playerID, $"moves {MatchLog.ShortName(selectedFigurine)} to {tile.name}");
         Multiplayer_GameManager.Instance.MovementTurns--;
 
         // Handler for the OnStopMoving event
@@ -581,6 +582,7 @@ public class Multiplayer_Player : NetworkBehaviour
 
                     // Starts Attack Sequence
                     Debug.Log("Starting Battle Attack Sequence");
+                    MatchLog.Action(MatchLog.Board(), playerID, $"attacks {MatchLog.ShortName(enemyFigure)} with {MatchLog.ShortName(selectedFigurine)}");
 
                     // Sets both player's figures
                     Multiplayer_Player player1 = Multiplayer_GameManager.Instance.player1;
@@ -661,6 +663,7 @@ public class Multiplayer_Player : NetworkBehaviour
     private IEnumerator PushbackCoroutine(Tile tile)
     {
         isPushingBack = true;
+        MatchLog.Note($"P{playerID} pushes {MatchLog.ShortName(enemyBattleFigure)} to {tile.name}");
         yield return StartCoroutine(enemyBattleFigure.MovementSequence(tile));
         isPushingBack = false;
 
@@ -704,6 +707,7 @@ public class Multiplayer_Player : NetworkBehaviour
     public void CompleteExternalMove(GameObject hitObject)
     {
         bool externalMoveSuccessful = false;
+        string boardBefore = MatchLog.Board();
         switch (activeExternalMove)
         {
             case "Fortification":
@@ -732,6 +736,8 @@ public class Multiplayer_Player : NetworkBehaviour
             CancelExternalMoveClientRpc();
             return;
         }
+
+        MatchLog.Action(boardBefore, playerID, $"uses {activeExternalMove} with {MatchLog.ShortName(selectedFigurine)} on {MatchLog.ShortName(hitObject)}");
 
         string externalMoveAnnouncement = null;
         if (selectedFigurine != null)

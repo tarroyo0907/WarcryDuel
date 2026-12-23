@@ -113,6 +113,7 @@ public class SectionManager : NetworkBehaviour
     private IEnumerator SendToInfirmaryAnimated(Figurine figurine)
     {
         const int FigureBenchCount = 8;
+        MatchLog.Note($"{MatchLog.ShortName(figurine)} is knocked out");
         figurine.currentHealth = figurine.totalHealth;
         figurine.healthBar.value = figurine.currentHealth;
         UpdateFigureHPClientRpc(figurine.name);

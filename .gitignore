@@ -18,3 +18,6 @@ WARCRY Duel/EdgegapBridge/Project/obj/*
 *.log
 WARCRY Duel/Assets/_Recovery/
 WARCRY Duel/Assets/_Recovery.meta
+
+# Saved bot matches (MatchLog.cs)
+/WARCRY Duel/Logs/BotMatches/

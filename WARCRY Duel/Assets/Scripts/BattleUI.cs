@@ -351,6 +351,7 @@ public class BattleUI : NetworkBehaviour
 
         // Saved only once it's allowed, so a rejected tap can't be used in the fight
         player.combatMove = move;
+        MatchLog.Note($"P{player.playerID} picks {move.moveName}");
         OnBattleMoveChosen?.Invoke();
 
         MoveSelectedClientRpc(move.moveName, playerAttacking);

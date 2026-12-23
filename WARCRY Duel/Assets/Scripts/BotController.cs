@@ -113,6 +113,7 @@ public class BotController : MonoBehaviour
                 currentPlan = plan;
                 nextAction = 0;
                 Debug.Log($"[Bot] Plan: {plan}");
+                MatchLog.Note("bot plans: " + MatchLog.ShortName(plan.ToString()));
             }
 
             BotAction action = plan.Actions[nextAction];

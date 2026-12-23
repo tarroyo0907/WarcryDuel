@@ -201,6 +201,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
         if (IsServer)
         {
             MultiplayerBattleState previousState = GameBattleState;
+            MatchLog.Note($"turn {currentTurn} ends");
             switch (GameBattleState)
             {
                 case (MultiplayerBattleState.PLAYERONETURN):
@@ -261,6 +262,7 @@ public class Multiplayer_GameManager : NetworkBehaviour
 
             // End the game
             Debug.Log("Ending the Game!");
+            MatchLog.Note($"{gameWinner} wins");
             MultiplayerBattleState previousState = GameBattleState;
             GameBattleState = MultiplayerBattleState.GAMEOVER;
             UpdateGameStateClientRpc(previousState, GameBattleState);
